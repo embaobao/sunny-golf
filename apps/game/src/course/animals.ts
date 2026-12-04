@@ -46,6 +46,9 @@ interface AnimalAssets {
   squirrel: THREE.BufferGeometry;
   bird: THREE.BufferGeometry;
   butterfly: THREE.BufferGeometry;
+  /** 贴地圆影：几何体与材质（地面动物共用） */
+  shadowGeo: THREE.BufferGeometry;
+  shadowMat: THREE.MeshBasicMaterial;
 }
 
 /* ---------- 模块级常量与临时对象（热路径里不再 new） ---------- */
@@ -66,6 +69,9 @@ let spawns: AnimalSpawn[] = [];
 let counts: Record<AnimalKind, number> | null = null;
 let count = 0;
 let species: SpeciesRuntime[] = [];
+/** 贴地圆影：地面动物（兔、松鼠）各一片；shadowList 是实例下标 → 动物下标 */
+let shadowMesh: THREE.InstancedMesh | null = null;
+let shadowList: number[] = [];
 let handler: AnimalStartleHandler | null = null;
 let playing = false;
 
@@ -90,6 +96,10 @@ let dashD: Float32Array = new Float32Array(0);
 let flyX: Float32Array = new Float32Array(0);
 let flyY: Float32Array = new Float32Array(0);
 let flyZ: Float32Array = new Float32Array(0);
+/** 动物脚下的地面高度、圆影大小（0..1）与基准半径（米）：每帧原地改 */
+let gy: Float32Array = new Float32Array(0);
+let shadowS: Float32Array = new Float32Array(0);
+let shadowBase: Float32Array = new Float32Array(0);
 
 /* =========================================================
  * 几何体：每个物种合并成一个网格（顶点着色）
@@ -260,9 +270,40 @@ function buildButterfly(): THREE.BufferGeometry {
   ]);
 }
 
+/**
+ * 贴地的柔和圆影：圆心不透明、圆周透明（顶点 alpha），观感与树影、球影一致。
+ * 不占贴图，地面动物（兔、松鼠）共用。
+ */
+function buildShadow(): { geo: THREE.BufferGeometry; mat: THREE.MeshBasicMaterial } {
+  const geo = new THREE.CircleGeometry(1, 16);
+  geo.rotateX(-Math.PI / 2);
+  const count = geo.attributes.position.count;
+  const color = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    color[i * 4] = 1;
+    color[i * 4 + 1] = 1;
+    color[i * 4 + 2] = 1;
+    // CircleGeometry 的第 0 个顶点在圆心，其余在圆周上
+    color[i * 4 + 3] = i === 0 ? 1 : 0;
+  }
+  geo.setAttribute("color", new THREE.BufferAttribute(color, 4));
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0x0b3a22,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  return { geo: geo, mat: mat };
+}
+
 /** 建立（或复用）共享资源 */
 function ensureAssets(): AnimalAssets {
   if (assets) return assets;
+  const shadow = buildShadow();
   assets = {
     mat: new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }),
     duck: buildDuck(),
@@ -270,6 +311,8 @@ function ensureAssets(): AnimalAssets {
     squirrel: buildSquirrel(),
     bird: buildBird(),
     butterfly: buildButterfly(),
+    shadowGeo: shadow.geo,
+    shadowMat: shadow.mat,
   };
   return assets;
 }
@@ -326,6 +369,9 @@ function build(next: CourseModel, parent: THREE.Group): void {
   flyX = new Float32Array(count);
   flyY = new Float32Array(count);
   flyZ = new Float32Array(count);
+  gy = new Float32Array(count);
+  shadowS = new Float32Array(count);
+  shadowBase = new Float32Array(count);
 
   const shared = ensureAssets();
   group = new THREE.Group();
@@ -346,6 +392,23 @@ function build(next: CourseModel, parent: THREE.Group): void {
     species.push({ kind: kind, mesh: mesh, global: list });
   }
 
+  // 贴地圆影：兔与松鼠各一片（鸭在水上、鸟在树冠上、蝴蝶太小，都不需要）
+  shadowList = [];
+  shadowMesh = null;
+  for (let i = 0; i < count; i++) {
+    const kind = spawns[i].kind;
+    if (kind !== "rabbit" && kind !== "squirrel") continue;
+    shadowBase[i] = kind === "rabbit" ? Config.ANIMALS.rabbitShadow : Config.ANIMALS.squirrelShadow;
+    shadowList.push(i);
+  }
+  if (shadowList.length) {
+    shadowMesh = new THREE.InstancedMesh(shared.shadowGeo, shared.shadowMat, shadowList.length);
+    shadowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    shadowMesh.frustumCulled = false;
+    shadowMesh.renderOrder = 3; // 与球影一致：画在地形之后
+    group.add(shadowMesh);
+  }
+
   parent.add(group);
   reset();
 }
@@ -358,6 +421,12 @@ function dispose(): void {
     mesh.dispose();
   }
   species = [];
+  if (shadowMesh) {
+    if (shadowMesh.parent) shadowMesh.parent.remove(shadowMesh);
+    shadowMesh.dispose();
+    shadowMesh = null;
+  }
+  shadowList = [];
   if (group) {
     if (group.parent) group.parent.remove(group);
     group = null;
@@ -457,9 +526,13 @@ function advance(dt: number, time: number): void {
       if (reacting) {
         // 上树：沿着树干爬到树冠
         const k = Math.min(1, timerA[i] / A.squirrelClimbTime);
+        const base = c.heightAt(tree.x, tree.z);
         px[i] = tree.x + 0.22;
         pz[i] = tree.z;
-        py[i] = c.heightAt(tree.x, tree.z) - 0.15 + k * tree.canopyY * 0.75;
+        py[i] = base - 0.15 + k * tree.canopyY * 0.75;
+        gy[i] = base;
+        // 爬得越高影子越小，到树上就没了
+        shadowS[i] = Math.max(0, 1 - k * 2.5);
         yawA[i] = Math.atan2(tree.x - px[i], -(tree.z - pz[i]));
       } else {
         const cs = Math.cos(ang);
@@ -467,8 +540,10 @@ function advance(dt: number, time: number): void {
         px[i] = sp.cx + sp.range * (cs * sp.ux + sn * sp.vx);
         pz[i] = sp.cz + sp.range * (cs * sp.uz + sn * sp.vz);
         const hop = Math.max(0, Math.sin(ang * 3));
-        py[i] = c.heightAt(px[i], pz[i]) + 0.06 * hop;
+        gy[i] = c.heightAt(px[i], pz[i]);
+        py[i] = gy[i] + 0.06 * hop;
         yawA[i] = ang;
+        shadowS[i] = 1;
       }
       scaleA[i] = 1;
     } else if (sp.kind === "bird") {
@@ -509,7 +584,10 @@ function advance(dt: number, time: number): void {
       px[i] = sp.cx + lateral * sp.ux + dashX[i] * dashD[i];
       pz[i] = sp.cz + lateral * sp.uz + dashZ[i] * dashD[i];
       const hop = Math.max(0, Math.sin(a2));
-      py[i] = c.heightAt(px[i], pz[i]) + A.rabbitHop * hop;
+      gy[i] = c.heightAt(px[i], pz[i]);
+      py[i] = gy[i] + A.rabbitHop * hop;
+      // 跳起来时影子收小
+      shadowS[i] = 1 - 0.45 * hop;
       const dir = sp.range * sp.speed * Math.cos(a2);
       yawA[i] = Math.atan2(dir * sp.ux, -dir * sp.uz);
       scaleA[i] = 1;
@@ -539,6 +617,18 @@ function writeInstances(): void {
       sp.mesh.setMatrixAt(k, dummy.matrix);
     }
     sp.mesh.instanceMatrix.needsUpdate = true;
+  }
+  if (shadowMesh) {
+    for (let k = 0; k < shadowList.length; k++) {
+      const i = shadowList[k];
+      const s = shadowBase[i] * shadowS[i];
+      dummy.position.set(px[i], gy[i] + 0.03, pz[i]);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(s, 1, s);
+      dummy.updateMatrix();
+      shadowMesh.setMatrixAt(k, dummy.matrix);
+    }
+    shadowMesh.instanceMatrix.needsUpdate = true;
   }
 }
 

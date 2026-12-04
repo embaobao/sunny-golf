@@ -16,10 +16,15 @@ import type { SummaryData } from "../types";
 
 const EMPTY: SummaryData = { rows: [], total: 0, parTotal: 0, diff: 0, bestText: "" };
 
-const cell = "border-b border-ink/10 px-1 py-2 tabular-nums short-landscape:py-[5px]";
+// 横屏矮屏（short-landscape）下行高与内边距都写死成与字体无关的值：
+// 行高不写死时，Linux 与 Windows 的中文字体度量不同，远端 CI 上表格会高出十几像素、面板要滚动。
+const cell =
+  "border-b border-ink/10 px-1 py-2 tabular-nums " +
+  "short-landscape:py-[3px] short-landscape:leading-[1.3]";
 const head =
-  "border-b-[1.5px] border-ink/18 px-1 py-1.5 text-left text-[11px] font-extrabold tracking-[.08em] text-ink-soft";
-const totalCell = "px-1 py-2 tabular-nums";
+  "border-b-[1.5px] border-ink/18 px-1 py-1.5 text-left text-[11px] font-extrabold tracking-[.08em] text-ink-soft " +
+  "short-landscape:py-1 short-landscape:leading-[1.3]";
+const totalCell = "px-1 py-2 tabular-nums short-landscape:py-[3px] short-landscape:leading-[1.3]";
 
 function toneOf(diff: number): "under" | "over" | "neutral" {
   return diff < 0 ? "under" : diff > 0 ? "over" : "neutral";
@@ -48,6 +53,12 @@ function createRow(
 export function createSummaryScreen(store: UIStore): HTMLElement {
   const title = createPanelTitle("summary-title", "");
   const relation = createPanelText("");
+  // 矮横屏下收紧正文：行高与下边距都减小，给表格留出余量
+  relation.classList.add(
+    "short-landscape:mb-2",
+    "short-landscape:text-[13.5px]",
+    "short-landscape:leading-[1.4]",
+  );
   // 本轮的收获：星级合计、获得金币与当前连击
   const roundStars = h(
     "b",
@@ -70,7 +81,7 @@ export function createSummaryScreen(store: UIStore): HTMLElement {
     {
       class:
         "-mt-[6px] mb-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 " +
-        "text-[12.5px] font-extrabold text-ink-soft short-landscape:mb-1.5",
+        "text-[12.5px] font-extrabold text-ink-soft short-landscape:mb-1",
       dataset: { slot: "round-totals" },
     },
     h("span", null, "本轮 ", roundStars, " 星"),
@@ -79,7 +90,7 @@ export function createSummaryScreen(store: UIStore): HTMLElement {
   );
   const body = h("tbody");
   const best = h("p", {
-    class: "mt-2.5 text-[12.5px] font-extrabold text-ink-soft short-landscape:mt-1.5",
+    class: "mt-2.5 text-[12.5px] font-extrabold text-ink-soft short-landscape:mt-1",
   });
   const restart = createButton({
     label: "重新开始",

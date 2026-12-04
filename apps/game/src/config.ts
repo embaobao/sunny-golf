@@ -207,8 +207,9 @@ export const Config = {
     /** 松鼠窜动的速度（弧度 / 秒）与活动半径（米） */
     squirrelSpeed: 1.5,
     squirrelRange: 0.9,
-    /** 鸟停在树上的高度比例（相对树冠球心） */
-    birdCanopyRatio: 0.92,
+    /** 兔与松鼠的贴地圆影半径（米） */
+    rabbitShadow: 0.42,
+    squirrelShadow: 0.24,
     /** 蝴蝶数量（环境点缀，不惊扰也不给金币） */
     butterflyCount: 3,
     /** 蝴蝶的悬停高度（米）与活动半径（米） */

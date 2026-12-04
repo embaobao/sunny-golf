@@ -16,7 +16,7 @@ export function createPanel({ className, children = [] }: PanelOptions = {}): HT
         "px-[22px] pt-6 pb-[22px] shadow-panel backdrop-blur-[18px] backdrop-saturate-[1.7]",
         "translate-y-4 scale-[.97] transition-transform duration-500 ease-out",
         "group-data-[open=true]/screen:translate-y-0 group-data-[open=true]/screen:scale-100",
-        "landscape:max-w-[520px] short-landscape:px-[18px] short-landscape:py-4",
+        "landscape:max-w-[520px] short-landscape:px-[18px] short-landscape:py-3",
         className,
       ),
       dataset: { slot: "panel" },
@@ -27,7 +27,15 @@ export function createPanel({ className, children = [] }: PanelOptions = {}): HT
 
 /** 面板顶部的小标签（PAUSED / HOW TO PLAY / 第 1 洞 · 标准杆 3） */
 export function createPanelKicker(text: string): HTMLParagraphElement {
-  return h("p", { class: "mb-1 text-[12px] font-extrabold tracking-[.14em] text-ink-soft" }, text);
+  return h(
+    "p",
+    {
+      class:
+        "mb-1 text-[12px] font-extrabold tracking-[.14em] text-ink-soft " +
+        "short-landscape:leading-[1.2]",
+    },
+    text,
+  );
 }
 
 /** 面板标题 */
@@ -50,5 +58,5 @@ export function createPanelText(text: string): HTMLParagraphElement {
 
 /** 面板底部的按钮区：竖排，间距固定 */
 export function createPanelActions(...buttons: Child[]): HTMLDivElement {
-  return h("div", { class: "mt-4 flex flex-col gap-2.5 short-landscape:mt-2.5" }, ...buttons);
+  return h("div", { class: "mt-4 flex flex-col gap-2.5 short-landscape:mt-2" }, ...buttons);
 }
