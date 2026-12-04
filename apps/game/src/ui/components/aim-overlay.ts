@@ -102,6 +102,16 @@ export function createAimOverlay(hot: Hot): SVGSVGElement {
   });
   ticks.appendChild(arc);
 
+  /* 瞄准镜的建议力度标记：落在功率弧的终点角度上，三角形朝外 */
+  const scopeMark = svg("path", {
+    class:
+      "fill-sky stroke-white opacity-0 transition-opacity duration-150 data-[on=true]:opacity-100",
+    "stroke-width": 1.5,
+    d: "M0 0 L-5.5 -10 L5.5 -10 Z",
+    dataset: { slot: "scope-mark", on: "false" },
+  });
+  ticks.appendChild(scopeMark);
+
   const el = svg(
     "svg",
     {
@@ -120,6 +130,21 @@ export function createAimOverlay(hot: Hot): SVGSVGElement {
 
   /** 力度分档：0 冷 / 1 热 / 2 极热；只在跨档时改弧的颜色 */
   let colorTier = -1;
+
+  /* 瞄准镜的建议力度：标记跟着功率弧的终点转 */
+  hot.bind("scope", (data) => {
+    if (!data || !data.on) {
+      scopeMark.dataset.on = "false";
+      return;
+    }
+    scopeMark.dataset.on = "true";
+    // 功率弧从正上方顺时针展开，终点角度 = -90° + 力度 × 360°
+    const a = ((-90 + data.power * 360) * Math.PI) / 180;
+    const x = Math.cos(a) * ARC_R;
+    const y = Math.sin(a) * ARC_R;
+    const deg = (a * 180) / Math.PI + 90;
+    scopeMark.setAttribute("transform", "translate(" + x + " " + y + ") rotate(" + deg + ")");
+  });
 
   hot.bind("aim", (data) => {
     if (!data) {

@@ -7,6 +7,7 @@ import { createUIStore } from "./store";
 import type {
   AimOverlayData,
   HolePanelData,
+  ScopeData,
   ScreenName,
   SummaryData,
   ToastTone,
@@ -138,6 +139,46 @@ export const UIManager = (() => {
     store.setState({ totalStars: stars });
   }
 
+  /** 能量槽（低频：停球与结算时变） */
+  function setEnergy(energy: number) {
+    store.setState({ energy });
+  }
+
+  /** 道具库存（低频：兑换、充能与使用时变） */
+  function setItems(mulligan: number, magnet: number, scope: number) {
+    store.setState({ items: { mulligan: mulligan, magnet: magnet, scope: scope } });
+  }
+
+  /** 超级击球是否待发 */
+  function setSuperArmed(on: boolean) {
+    store.setState({ superArmed: on });
+  }
+
+  /** 磁力进洞是否待发 */
+  function setMagnetArmed(on: boolean) {
+    store.setState({ magnetArmed: on });
+  }
+
+  /** 瞄准镜是否激活 */
+  function setScopeActive(on: boolean) {
+    store.setState({ scopeActive: on });
+  }
+
+  /** 重打是否可用 */
+  function setMulliganReady(on: boolean) {
+    store.setState({ mulliganReady: on });
+  }
+
+  /** 道具栏是否可操作 */
+  function setGearEnabled(on: boolean) {
+    store.setState({ gearEnabled: on });
+  }
+
+  /** 瞄准镜的建议力度（高频通道） */
+  function setScope(data: ScopeData | null) {
+    hot.publish("scope", data);
+  }
+
   /* ---------- 面板 ---------- */
   function setScreen(name: ScreenName, open: boolean) {
     store.setState((s) => ({ screens: { ...s.screens, [name]: open } }));
@@ -177,6 +218,14 @@ export const UIManager = (() => {
     setWind,
     setCoins,
     setTotalStars,
+    setEnergy,
+    setItems,
+    setSuperArmed,
+    setMagnetArmed,
+    setScopeActive,
+    setMulliganReady,
+    setGearEnabled,
+    setScope,
     setScreen,
     showHolePanel,
     showSummary,

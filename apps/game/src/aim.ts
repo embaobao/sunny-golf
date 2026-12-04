@@ -17,6 +17,7 @@ export const AimGuide = (() => {
   let arcMesh!: THREE.InstancedMesh;
   let rollMesh!: THREE.InstancedMesh;
   let landingRing!: THREE.Mesh;
+  let scopeRing!: THREE.Mesh;
   let landingDot!: THREE.Mesh;
   let restRing!: THREE.Mesh;
   let ballMarker!: THREE.Mesh;
@@ -33,6 +34,11 @@ export const AimGuide = (() => {
   let topBall!: THREE.Vector3;
   let topHole!: THREE.Vector3; // 延迟到 init() 中创建
   let topScale = 1;
+  // 瞄准镜的建议落点：单独一个环，颜色与普通落点环区分开
+  let scopeOn = false;
+  let scopeX = 0;
+  let scopeY = 0;
+  let scopeZ = 0;
 
   const DECAL = {
     transparent: true,
@@ -89,6 +95,17 @@ export const AimGuide = (() => {
       ),
     );
 
+    // 瞄准镜的建议落点环：比普通落点环大一点，用天蓝色区分
+    const scopeGeo = new THREE.RingGeometry(1.05, 1.35, 48);
+    scopeGeo.rotateX(-Math.PI / 2);
+    scopeRing = new THREE.Mesh(
+      scopeGeo,
+      new THREE.MeshBasicMaterial(
+        Object.assign({ color: 0x7cc7ff, opacity: 0.95, side: THREE.DoubleSide }, DECAL),
+      ),
+    );
+    scopeRing.visible = false;
+
     // 俯视视角下球 / 洞的标记：关闭深度测试，保证在高处也能看见
     const markerGeo = new THREE.RingGeometry(0.76, 1, 40);
     markerGeo.rotateX(-Math.PI / 2);
@@ -115,14 +132,22 @@ export const AimGuide = (() => {
       }),
     );
 
-    [dirMesh, arcMesh, rollMesh, landingRing, landingDot, restRing, ballMarker, holeMarker].forEach(
-      (mesh) => {
-        mesh.frustumCulled = false;
-        mesh.visible = false;
-        mesh.renderOrder = 4;
-        scene.add(mesh);
-      },
-    );
+    [
+      dirMesh,
+      arcMesh,
+      rollMesh,
+      landingRing,
+      landingDot,
+      restRing,
+      scopeRing,
+      ballMarker,
+      holeMarker,
+    ].forEach((mesh) => {
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      mesh.renderOrder = 4;
+      scene.add(mesh);
+    });
     ballMarker.renderOrder = 7;
     holeMarker.renderOrder = 7;
   }
@@ -157,6 +182,19 @@ export const AimGuide = (() => {
     pv = null;
     dirMesh.visible = arcMesh.visible = rollMesh.visible = false;
     landingRing.visible = landingDot.visible = restRing.visible = false;
+  }
+
+  /** 瞄准镜：标出「到洞建议力度」那一杆的落点 */
+  function showScopePreview(x: number, y: number, z: number): void {
+    scopeOn = true;
+    scopeX = x;
+    scopeY = y;
+    scopeZ = z;
+  }
+
+  /** 瞄准镜关闭：收起建议落点 */
+  function hideScopePreview(): void {
+    scopeOn = false;
   }
 
   /** 俯视视角下高亮球和洞 */
@@ -317,6 +355,15 @@ export const AimGuide = (() => {
     dirPhase = (dirPhase + dt * 2.2) % PV.dirSpacing;
     if (dirMesh.visible) drawDirection(viewScale);
     if (pv) drawPreview(time, viewScale);
+    // 瞄准镜的建议落点环
+    if (scopeOn) {
+      const pulse = 1 + Math.sin(time * 4) * 0.08;
+      scopeRing.visible = true;
+      scopeRing.position.set(scopeX, scopeY, scopeZ);
+      scopeRing.scale.setScalar(pulse * viewScale);
+    } else {
+      scopeRing.visible = false;
+    }
     if (topMarkersOn) {
       const s = topScale * (1 + Math.sin(time * 5) * 0.08);
       ballMarker.scale.setScalar(s);
@@ -330,6 +377,8 @@ export const AimGuide = (() => {
     showDirection: showDirection,
     showPreview: showPreview,
     hide: hide,
+    showScopePreview: showScopePreview,
+    hideScopePreview: hideScopePreview,
     setTopMarkers: setTopMarkers,
     resetMotion: resetMotion,
     update: update,

@@ -223,6 +223,14 @@ export const Config = {
     birdFlyTime: 2.6,
   },
 
+  /* ---------- 能量槽与道具 ---------- */
+  ITEMS: {
+    /** 瞄准镜：视角转动超过这个角度（度）才重算建议力度 */
+    scopeYawEpsilonDeg: 3,
+    /** 瞄准镜两次重算之间的最短间隔（秒） */
+    scopeInterval: 0.2,
+  },
+
   /* ---------- 渲染 ---------- */
   RENDER: {
     maxPixelRatio: 2, // 限制高分屏像素比，保证手机帧率

@@ -1,14 +1,25 @@
 import {
+  addEnergy,
   applyHoleResult,
   type BallMode,
+  buyItem,
   type Club,
   clamp,
+  useItem as consumeItem,
   DEG,
   damp,
+  ENERGY,
+  holeEnergy,
+  ITEMS,
+  type ItemId,
   lerp,
   type PhysicsEvent,
   REWARD,
+  rechargeItem,
+  type ShotMods,
+  SUPER,
   type SurfaceKey,
+  shotEnergy,
   totalStars,
   wrapAngle,
   yawTo,
@@ -29,6 +40,7 @@ import { type BurstOptions, Effects } from "./effects";
 import { hitStopDuration, slowmoTarget, traumaForHit } from "./feel-core";
 import { Haptics } from "./haptics";
 import { InputController } from "./input";
+import { Items } from "./items";
 import { Perf } from "./perf";
 import { getProfile, loadProfile, saveProfile } from "./profile";
 import { Quality } from "./quality";
@@ -37,7 +49,7 @@ import { applySettings, type GameSettings, loadSettings, saveSettings } from "./
 import { SpeedLines } from "./speed-lines";
 import { GameState, type GameStateName } from "./state";
 import { Trail } from "./trail";
-import { type AimOverlayData, byId, UIManager, type WindPillData } from "./ui";
+import { type AimOverlayData, byId, type ScopeData, UIManager, type WindPillData } from "./ui";
 import { Wind } from "./wind";
 
 /* =========================================================
@@ -170,7 +182,12 @@ export const Game = (() => {
   let swingPhase = 0; // 0 无 / 1 下挥中
   let swingFrames = 0; // 下挥已经过的帧数（至少渲染 2 帧才击球）
   let followPending = false; // 已击球：命中停顿结束后才进入随挥
+  let holeEnded = false; // 本洞是否已结束（进洞后不能再重打）
+  let shotFromOffGreen = false; // 这一杆是从果岭外击出的（停球时判断「上果岭」）
   const timers: Timer[] = []; // 延时动作：随暂停冻结，随切洞 / 重开清空
+  /* ---------- 一杆的修正：超级击球 / 磁力进洞 ---------- */
+  // 模块级复用的对象：热路径上传给物理，不分配
+  const mods: ShotMods = { powerScale: 1, windScale: 1, magnet: 0 };
   const timerPool: Timer[] = []; // 用完的定时器对象放回这里复用
   const NOOP = (): void => {};
   let timerGeneration = 0;
@@ -520,6 +537,10 @@ export const Game = (() => {
       onToggleVibration: toggleVibration,
       onToggleShake: toggleShake,
       onTogglePreviewWind: togglePreviewWind,
+      onToggleSuper: toggleSuper,
+      onUseItem: useItemById,
+      onBuyItem: buyItemById,
+      onRechargeItem: rechargeItemById,
     });
 
     // 启动时读取设置并应用到音效、振动与镜头震动
@@ -579,6 +600,8 @@ export const Game = (() => {
 
   function onStateChange(next: GameStateName): void {
     UIManager.setClubEnabled(next === S.AIMING || next === S.CHARGING);
+    // 道具栏只在瞄准与蓄力时可操作：球在动的时候不能改下一杆
+    UIManager.setGearEnabled(next === S.AIMING || next === S.CHARGING);
     if (next !== S.CHARGING) UIManager.setAimOverlay(null);
   }
 
@@ -647,7 +670,7 @@ export const Game = (() => {
     BallPhysics.getRenderPosition(alpha, ballPos);
 
     updateBallView(simDt);
-    updateAim();
+    updateAim(realDt);
 
     // 小动物：球速够快又靠近某只动物时惊扰它（动物不参与物理）
     const ballBody = BallPhysics.ball;
@@ -799,19 +822,135 @@ export const Game = (() => {
   }
 
   /* ---------- 瞄准预览 ---------- */
-  function updateAim(): void {
+  function updateAim(realDt: number): void {
     const st = GameState.current;
+    // 预览与真实击球用同一组 mods：超级击球与磁力在预览里也一样
+    syncMods();
+    // 瞄准镜：视角转过阈值时按节流重算建议力度（重算会改写预览缓冲，所以要重算预览）
+    if (updateScope(realDt)) previewDirty = true;
     if (st === S.AIMING) {
       AimGuide.showDirection(ballPos, CameraController.baseYaw);
+      publishScope();
       return;
     }
-    if (st !== S.CHARGING || !aim.active || !previewDirty) return;
+    if (st !== S.CHARGING || !aim.active || !previewDirty) {
+      publishScope();
+      return;
+    }
     previewDirty = false;
     const club = getClub();
     // 预览按设置决定是否计入风；真实击球始终受风影响
     BallPhysics.setPreviewWind(settings.previewWind);
-    const preview = BallPhysics.simulate(aim.yaw, aim.power, club);
+    const preview = BallPhysics.simulate(aim.yaw, aim.power, club, mods);
     AimGuide.showPreview(ballPos, aim.yaw, preview, club);
+    publishScope();
+  }
+
+  /* ---------- 瞄准镜：到洞建议力度 ---------- */
+  // 搜索的中间结果放在模块级标量里，热路径零分配
+  let scopePower = 0;
+  let scopeLandX = 0;
+  let scopeLandZ = 0;
+  let scopeHasResult = false;
+  let scopeYaw = 0;
+  let scopeClubId = "";
+  let scopeCooldown = 0;
+  let scopeBestDist = 0;
+  let scopeBestPower = 0;
+  let scopeBestLandX = 0;
+  let scopeBestLandZ = 0;
+  let scopeShownPower = -2;
+  const scopeData: ScopeData = { power: -1, on: false };
+  /** 粗扫的力度点：先粗后细，一共约 10 次 simulate */
+  const SCOPE_COARSE: readonly number[] = [0.08, 0.28, 0.48, 0.68, 0.88];
+
+  /** 把待发的道具状态写进 mods：预览与真实击球用同一组参数 */
+  function syncMods(): void {
+    const superOn = Items.superReady();
+    mods.powerScale = superOn ? SUPER.powerScale : 1;
+    mods.windScale = superOn ? SUPER.windScale : 1;
+    mods.magnet = Items.magnetReady() ? 1 : 0;
+  }
+
+  /** 评估一个力度：记录停球点离洞最近的那一次 */
+  function scopeEval(yaw: number, club: Club, power: number): void {
+    const pv = BallPhysics.simulate(yaw, power, club, mods);
+    const hole = course.hole;
+    const d = Math.hypot(pv.x - hole.x, pv.z - hole.z);
+    if (d >= scopeBestDist) return;
+    scopeBestDist = d;
+    scopeBestPower = power;
+    const li = pv.landingIndex;
+    if (li >= 0) {
+      scopeBestLandX = pv.points[li * 3];
+      scopeBestLandZ = pv.points[li * 3 + 2];
+    } else {
+      scopeBestLandX = pv.x;
+      scopeBestLandZ = pv.z;
+    }
+  }
+
+  /**
+   * 瞄准镜的一维搜索：先粗扫 5 个力度，再在最好的区间里细扫 4 个，
+   * 一共约 10 次 simulate。搜索结果直接给出建议力度与那一杆的落点。
+   */
+  function runScopeSearch(yaw: number): void {
+    const club = getClub();
+    scopeBestDist = Infinity;
+    for (let i = 0; i < SCOPE_COARSE.length; i++) scopeEval(yaw, club, SCOPE_COARSE[i]);
+    const step = SCOPE_COARSE[1] - SCOPE_COARSE[0];
+    const lo = Math.max(0, scopeBestPower - step);
+    const hi = Math.min(1, scopeBestPower + step);
+    for (let i = 1; i < 5; i++) scopeEval(yaw, club, lo + ((hi - lo) * i) / 4);
+    scopePower = scopeBestPower;
+    scopeLandX = scopeBestLandX;
+    scopeLandZ = scopeBestLandZ;
+    scopeHasResult = true;
+  }
+
+  /**
+   * 瞄准镜的重算时机：激活时与切球杆时各算一次；
+   * 视角转动超过阈值时每 0.2 秒最多重算一次。
+   * 返回 true 表示这一帧真的重算过（预览要跟着重算）。
+   */
+  function updateScope(realDt: number): boolean {
+    if (scopeCooldown > 0) scopeCooldown = Math.max(0, scopeCooldown - realDt);
+    if (!Items.scopeOn()) return false;
+    if (!GameState.is(S.AIMING) && !GameState.is(S.CHARGING)) return false;
+    const yaw = aim.active ? aim.yaw : CameraController.baseYaw;
+    const club = getClub();
+    // 切球杆（或刚激活）：立刻重算
+    if (club.id !== scopeClubId) {
+      scopeClubId = club.id;
+      scopeYaw = yaw;
+      scopeCooldown = 0;
+      runScopeSearch(yaw);
+      return true;
+    }
+    // 转视角：超过阈值才重算，而且两次之间至少隔 0.2 秒
+    if (Math.abs(wrapAngle(yaw - scopeYaw)) <= Config.ITEMS.scopeYawEpsilonDeg * DEG) return false;
+    if (scopeCooldown > 0) return false;
+    scopeCooldown = Config.ITEMS.scopeInterval;
+    scopeYaw = yaw;
+    runScopeSearch(yaw);
+    return true;
+  }
+
+  /** 把瞄准镜的建议力度发给刻度环与场景 */
+  function publishScope(): void {
+    const on = Items.scopeOn() && scopeHasResult;
+    const power = on ? scopePower : -1;
+    if (power === scopeShownPower) return;
+    scopeShownPower = power;
+    scopeData.power = power;
+    scopeData.on = on;
+    UIManager.setScope(scopeData);
+    if (on) {
+      const y = course.heightAt(scopeLandX, scopeLandZ) + P.ballRadius;
+      AimGuide.showScopePreview(scopeLandX, y, scopeLandZ);
+    } else {
+      AimGuide.hideScopePreview();
+    }
   }
 
   /* ---------- HUD 风标 ---------- */
@@ -861,6 +1000,11 @@ export const Game = (() => {
     strokes = 0;
     holePenalties = 0;
     holeWaters = 0;
+    holeEnded = false;
+    // 新的一洞：待发的道具与重打快照全部作废
+    Items.clear();
+    scopeHasResult = false;
+    scopeShownPower = -2;
     clearTimers();
     accumulator = 0;
     holeAnimating = false;
@@ -900,6 +1044,7 @@ export const Game = (() => {
     UIManager.setHoleInfo(index + 1, course.def.par);
     UIManager.setStrokes(0, totalStrokes());
     UIManager.setPower(0);
+    syncGear();
     return course;
   }
 
@@ -927,6 +1072,7 @@ export const Game = (() => {
     scores = [];
     resetRound();
     GameState.force(S.NEXT_HOLE); // 跳出当前流程
+    Items.clear();
     loadHole(0); // loadHole 内部会清空定时器
     beginTurn();
     UIManager.toast("第 1 洞", course.def.name + " · 标准杆 " + course.def.par, "info", 2400);
@@ -969,6 +1115,7 @@ export const Game = (() => {
     course.setFlagVisible(!(surface === "green" && distance < 4.5));
     CameraController.alignTo(yawTo(course.hole.x - b.x, course.hole.z - b.z), false);
     GameState.go(S.AIMING);
+    syncGear();
   }
 
   function selectClub(id: string): void {
@@ -1020,6 +1167,124 @@ export const Game = (() => {
     AudioManager.play("ui");
     saveSettings(settings);
     previewDirty = true; // 预览立刻按新的设置重算
+  }
+
+  /* =========================================================
+   * 能量槽与道具
+   * ========================================================= */
+
+  /** 把能量、道具库存与待发状态同步给界面 */
+  function syncGear(): void {
+    const profile = getProfile();
+    UIManager.setEnergy(profile.energy);
+    UIManager.setItems(profile.items.mulligan, profile.items.magnet, profile.items.scope);
+    UIManager.setSuperArmed(Items.superReady());
+    UIManager.setMagnetArmed(Items.magnetReady());
+    UIManager.setScopeActive(Items.scopeOn());
+    UIManager.setMulliganReady(Items.canMulligan(holeEnded));
+  }
+
+  /** 超级击球：能量满 5 格时可点，再点取消 */
+  function toggleSuper(): void {
+    if (!isPlaying()) return;
+    const profile = getProfile();
+    if (profile.energy < ENERGY.max) {
+      UIManager.toast("能量不足", "上果岭、靠近洞与好成绩都能攒能量", "info", 1800);
+      return;
+    }
+    const on = Items.toggleSuper();
+    syncGear();
+    AudioManager.play("ui");
+    UIManager.toast(
+      on ? "超级击球待发" : "已取消超级击球",
+      on ? "下一杆出球速度 ×1.25，且不受风影响" : "",
+      on ? "good" : "info",
+      1800,
+    );
+  }
+
+  /** 使用道具：重打 / 磁力进洞 / 瞄准镜 */
+  function useItemById(id: ItemId): void {
+    if (!isPlaying()) return;
+    const profile = getProfile();
+    if (id === "mulligan") {
+      if (!Items.canMulligan(holeEnded)) return;
+      const snap = Items.takeShot();
+      if (!snap) return;
+      if (!consumeItem(profile, "mulligan")) return;
+      saveProfile();
+      // 把球放回上一杆的位置，杆数与罚杆一并回退
+      BallPhysics.place(snap.x, snap.z);
+      strokes = snap.strokes;
+      holePenalties = snap.penalties;
+      holeWaters = snap.waters;
+      UIManager.setStrokes(strokes, totalStrokes());
+      UIManager.toast("重打", "回到上一杆的位置，杆数与罚杆已撤销", "good", 1800);
+      AudioManager.play("item");
+      syncGear();
+      beginTurn();
+      return;
+    }
+    if (id === "magnet") {
+      if (!consumeItem(profile, "magnet")) return;
+      saveProfile();
+      Items.armMagnet();
+      UIManager.toast("磁力进洞", "下一杆会被吸向洞心", "good", 1800);
+      AudioManager.play("item");
+      syncGear();
+      return;
+    }
+    // 瞄准镜：开着就一直开着，再点关闭
+    if (Items.scopeOn()) {
+      Items.setScope(false);
+      UIManager.toast("瞄准镜关闭", "", "info", 1400);
+      syncGear();
+      return;
+    }
+    if (!consumeItem(profile, "scope")) return;
+    saveProfile();
+    Items.setScope(true);
+    scopeClubId = ""; // 立刻重算一次建议力度
+    UIManager.toast("瞄准镜", "刻度环上标出到洞建议力度", "good", 1800);
+    AudioManager.play("item");
+    syncGear();
+  }
+
+  /** 暂停面板：用金币兑换道具 */
+  function buyItemById(id: ItemId): void {
+    const profile = getProfile();
+    if (!buyItem(profile, id)) {
+      UIManager.toast(
+        "兑换失败",
+        profile.coins < ITEMS[id].cost ? "金币不够" : "库存已满",
+        "bad",
+        1600,
+      );
+      return;
+    }
+    saveProfile();
+    UIManager.setCoins(profile.coins);
+    syncGear();
+    AudioManager.play("item");
+    UIManager.toast("兑换成功", ITEMS[id].label + " +1", "good", 1500);
+  }
+
+  /** 暂停面板：用 2 格能量给道具充能 */
+  function rechargeItemById(id: ItemId): void {
+    const profile = getProfile();
+    if (!rechargeItem(profile, id)) {
+      UIManager.toast(
+        "充能失败",
+        profile.energy < ENERGY.rechargeCost ? "能量不够" : "库存已满",
+        "bad",
+        1600,
+      );
+      return;
+    }
+    saveProfile();
+    syncGear();
+    AudioManager.play("energy");
+    UIManager.toast("充能成功", ITEMS[id].label + " +1", "good", 1500);
   }
 
   function onKey(action: string, arg?: string): void {
@@ -1150,11 +1415,23 @@ export const Game = (() => {
    */
   function hit(): void {
     const club = getClub();
+    const body = BallPhysics.ball;
+    // 记下上一杆：重打可以把球放回这里，杆数与罚杆一并回退
+    Items.recordShot(body.x, body.y, body.z, strokes, holePenalties, holeWaters);
+    // 这一杆是不是从果岭外打出去的：停球时用来判断「上果岭」
+    shotFromOffGreen = course.surfaceAt(body.x, body.z) !== "green";
     strokes++;
     UIManager.setStrokes(strokes, totalStrokes());
     UIManager.setHint("", false);
 
-    BallPhysics.hit(aim.yaw, aim.power, club);
+    // 超级击球与磁力进洞在这一杆生效：预览用的是同一组 mods
+    const isSuper = Items.takeSuper();
+    const isMagnet = Items.takeMagnet();
+    mods.powerScale = isSuper ? SUPER.powerScale : 1;
+    mods.windScale = isSuper ? SUPER.windScale : 1;
+    mods.magnet = isMagnet ? 1 : 0;
+
+    BallPhysics.hit(aim.yaw, aim.power, club, mods);
     accumulator = 0;
     AimGuide.hide();
     // 每杆重置：慢动作预算与上一杆留下的拖尾、速度线
@@ -1186,6 +1463,15 @@ export const Game = (() => {
     GameState.go(lofted ? S.BALL_FLYING : S.BALL_ROLLING);
     // 球杆先停在接触姿态，停顿结束的那一帧再进入随挥（见 update）
     followPending = true;
+    if (isSuper) {
+      // 超级击球：击球瞬间能量清零
+      const profile = getProfile();
+      profile.energy = 0;
+      saveProfile();
+      AudioManager.play("super");
+      UIManager.toast("超级击球！", "能量已清零", "good", 1600);
+    }
+    syncGear();
   }
 
   /* =========================================================
@@ -1359,6 +1645,17 @@ export const Game = (() => {
   }
 
   function onBallStopped(): void {
+    // 停球结算：上果岭与靠近洞都能攒能量
+    const body = BallPhysics.ball;
+    const onGreen = !shotFromOffGreen && course.surfaceAt(body.x, body.z) === "green";
+    const gain = shotEnergy(onGreen, BallPhysics.distanceToHole());
+    if (gain > 0) {
+      const profile = getProfile();
+      addEnergy(profile, gain);
+      saveProfile();
+      UIManager.setEnergy(profile.energy);
+      AudioManager.play("energy");
+    }
     if (strokes >= Config.RULES.maxStrokesPerHole) {
       UIManager.toast("杆数用尽", "本洞按 " + strokes + " 杆计", "info", 2000);
       finishHole(false);
@@ -1377,6 +1674,7 @@ export const Game = (() => {
     UIManager.setPower(0);
 
     // 奖励与存档：算账在 core 的纯规则里，这里只负责取档案、写回与刷新界面
+    holeEnded = true;
     const meta = HOLE_META[holeIndex];
     const outcome = applyHoleResult(getProfile(), {
       courseId: meta.courseId,
@@ -1387,7 +1685,11 @@ export const Game = (() => {
       penalties: holePenalties,
       waters: holeWaters,
     });
+    // 成绩带来的能量：小鸟 +2、老鹰 +3、一杆进洞直接充满
+    const gain = holeEnergy(strokes, def.par, holed);
+    if (gain > 0) addEnergy(getProfile(), gain);
     saveProfile();
+    syncGear();
     roundStars += outcome.stars;
     roundCoins += outcome.coins;
     UIManager.setCoins(outcome.totalCoins);
@@ -1641,6 +1943,47 @@ export const Game = (() => {
       renderNow: renderNow,
       feel: feel,
       puttToHole: puttToHole,
+      /** 能量与道具的调试钩子（仅供自动化测试） */
+      items: {
+        energy: () => getProfile().energy,
+        stock: (id: ItemId) => getProfile().items[id],
+        superArmed: () => Items.superReady(),
+        magnetArmed: () => Items.magnetReady(),
+        scopeOn: () => Items.scopeOn(),
+        /** 瞄准镜给出的建议力度（0..1）；没有结果时是 -1 */
+        scopePower: () => (scopeHasResult ? scopePower : -1),
+        scopeLand: () => ({ x: scopeLandX, z: scopeLandZ }),
+        /** 直接给能量 / 道具 / 金币，省得测试自己去打一局 */
+        grantEnergy: (n: number) => {
+          const profile = getProfile();
+          addEnergy(profile, n);
+          saveProfile();
+          syncGear();
+        },
+        setEnergy: (n: number) => {
+          const profile = getProfile();
+          profile.energy = Math.max(0, Math.min(ENERGY.max, Math.floor(n)));
+          saveProfile();
+          syncGear();
+        },
+        grantItem: (id: ItemId, n: number) => {
+          const profile = getProfile();
+          profile.items[id] = Math.min(ITEMS[id].max, profile.items[id] + n);
+          saveProfile();
+          syncGear();
+        },
+        grantCoins: (n: number) => {
+          const profile = getProfile();
+          profile.coins += n;
+          saveProfile();
+          UIManager.setCoins(profile.coins);
+          syncGear();
+        },
+        toggleSuper: () => toggleSuper(),
+        use: (id: ItemId) => useItemById(id),
+        buy: (id: ItemId) => buyItemById(id),
+        recharge: (id: ItemId) => rechargeItemById(id),
+      },
       /** 小动物的调试钩子（仅供自动化测试） */
       animals: {
         counts: () => Animals.counts,

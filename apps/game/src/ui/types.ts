@@ -1,4 +1,4 @@
-import type { HoleReward } from "@sunny-golf/core";
+import type { HoleReward, ItemId } from "@sunny-golf/core";
 
 export type ScreenName = "start" | "pause" | "help" | "hole" | "summary";
 export type ToastTone = "info" | "good" | "bad";
@@ -19,6 +19,14 @@ export interface UIHandlers {
   onToggleShake(): void;
   onTogglePreviewWind(): void;
   onClub(id: string): void;
+  /** 超级击球：待发 / 取消 */
+  onToggleSuper(): void;
+  /** 使用道具（重打 / 磁力进洞 / 瞄准镜） */
+  onUseItem(id: ItemId): void;
+  /** 暂停面板里用金币兑换道具 */
+  onBuyItem(id: ItemId): void;
+  /** 暂停面板里用能量给道具充能 */
+  onRechargeItem(id: ItemId): void;
 }
 
 /** 单洞成绩面板的数据 */
@@ -81,6 +89,14 @@ export interface WindPillData {
   speed: number;
   /** 是否显示（菜单状态不显示风标） */
   visible: boolean;
+}
+
+/** 瞄准镜的建议力度（高频通道） */
+export interface ScopeData {
+  /** 建议力度 0..1；-1 表示没有建议 */
+  power: number;
+  /** 是否显示 */
+  on: boolean;
 }
 
 /** 蓄力橡皮筋：起点 (sx, sy)、当前点 (cx, cy) 与力度 */

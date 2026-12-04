@@ -43,6 +43,20 @@ export interface UIState {
   coins: number;
   /** 档案里的累计星数 */
   totalStars: number;
+  /** 能量槽 0..5 */
+  energy: number;
+  /** 道具库存 */
+  items: { mulligan: number; magnet: number; scope: number };
+  /** 超级击球是否待发 */
+  superArmed: boolean;
+  /** 磁力进洞是否待发 */
+  magnetArmed: boolean;
+  /** 瞄准镜是否激活 */
+  scopeActive: boolean;
+  /** 重打是否可用 */
+  mulliganReady: boolean;
+  /** 道具栏是否可操作（球在动或本洞已结束时锁定） */
+  gearEnabled: boolean;
   screens: Record<ScreenName, boolean>;
   holePanel: HolePanelData | null;
   summary: SummaryData | null;
@@ -75,6 +89,13 @@ export function createUIStore(): UIStore {
     vibrationSupported: Haptics.supported,
     coins: 0,
     totalStars: 0,
+    energy: 0,
+    items: { mulligan: 0, magnet: 0, scope: 0 },
+    superArmed: false,
+    magnetArmed: false,
+    scopeActive: false,
+    mulliganReady: false,
+    gearEnabled: false,
     screens: { start: false, pause: false, help: false, hole: false, summary: false },
     holePanel: null,
     summary: null,

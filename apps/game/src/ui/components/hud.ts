@@ -6,6 +6,7 @@ import { createCoinPill } from "./coin-pill";
 import { createHintPill } from "./hint-pill";
 import { createHoleCard } from "./hole-card";
 import { createHudActions } from "./hud-actions";
+import { createItemBar } from "./item-bar";
 import { createPowerCard } from "./power-card";
 import { createWindPill } from "./wind-pill";
 
@@ -35,15 +36,22 @@ export function createHud(store: UIStore, hot: Hot): HTMLElement {
       ),
       createHudActions(store),
     ),
+    // 底部一组：道具栏（能量格、超级击球、三个道具）在力度条上方。
+    // 放在下面而不是顶部，是为了避开屏幕中上方的事件提示（提示与道具栏会重叠）。
     h(
-      "footer",
-      {
-        class:
-          "flex flex-col items-center gap-2 landscape:grid landscape:grid-cols-[auto_1fr_auto] landscape:items-end landscape:gap-3 landscape:[grid-template-areas:'club_hint_power']",
-      },
-      createHintPill(store),
-      createPowerCard(hot),
-      createClubBar(store),
+      "div",
+      { class: "flex w-full flex-col items-center gap-2 landscape:items-end" },
+      createItemBar(store),
+      h(
+        "footer",
+        {
+          class:
+            "flex w-full flex-col items-center gap-2 landscape:grid landscape:grid-cols-[auto_1fr_auto] landscape:items-end landscape:gap-3 landscape:[grid-template-areas:'club_hint_power']",
+        },
+        createHintPill(store),
+        createPowerCard(hot),
+        createClubBar(store),
+      ),
     ),
   );
   store.watch(

@@ -181,6 +181,21 @@ export const AudioManager = (() => {
       tone({ type: "sine", freq: 2100, to: 2900, dur: 0.09, gain: 0.15 });
       tone({ type: "sine", freq: 2600, to: 1900, dur: 0.1, gain: 0.13, delay: 0.12 });
     },
+    super() {
+      // 超级击球：一声上扬的号角
+      tone({ type: "sawtooth", freq: 220, to: 880, dur: 0.34, gain: 0.22 });
+      tone({ type: "triangle", freq: 440, to: 1320, dur: 0.3, gain: 0.16, delay: 0.05 });
+    },
+    item() {
+      // 道具：两声清脆的点击
+      tone({ type: "sine", freq: 880, to: 1320, dur: 0.07, gain: 0.15 });
+      tone({ type: "sine", freq: 1320, to: 1760, dur: 0.08, gain: 0.12, delay: 0.08 });
+    },
+    energy() {
+      // 能量：柔和的上行三音
+      tone({ type: "triangle", freq: 520, to: 780, dur: 0.1, gain: 0.13 });
+      tone({ type: "triangle", freq: 780, to: 1040, dur: 0.12, gain: 0.11, delay: 0.08 });
+    },
     hole() {
       [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
         tone({ type: "triangle", freq: f, dur: 0.32, gain: 0.3, delay: i * 0.09 });
