@@ -80,9 +80,15 @@ describe("QUALITY_LADDER", () => {
   test("findStep 按 post 与 scale 找到对应档位", () => {
     expect(findStep("bloom", 1)).toBe(QUALITY_LADDER[0]);
     expect(findStep("off", 0.75)).toBe(QUALITY_LADDER[3]);
-    // 没有完全匹配的一档时，取 post 相同的第一档
-    expect(findStep("off", 0.9).post).toBe("off");
-    expect(findStep("off", 0.9).fx).toBeGreaterThan(0);
+    // 没有完全匹配的一档时：保留覆盖参数里的 post 与 scale，预算按分辨率系数缩放
+    const off09 = findStep("off", 0.9);
+    expect(off09.post).toBe("off");
+    expect(off09.scale).toBe(0.9);
+    expect(off09.fx).toBeCloseTo(0.72, 5);
+    const grade075 = findStep("grade", 0.75);
+    expect(grade075.post).toBe("grade");
+    expect(grade075.scale).toBe(0.75);
+    expect(grade075.fx).toBeCloseTo(0.75, 5);
   });
 });
 

@@ -6,7 +6,7 @@ import { Config } from "./config";
  * 9.4 Confetti —— 进洞彩带
  *     · 140 片 InstancedMesh 小四边形（instanceColor），从洞杯向上喷出；
  *     · 初速 5–9 m/s，水平散布 2.5 m，重力 6、阻力 1.4，带翻转；
- *     · 寿命 2.2–3.2 秒，全部消失后不再更新矩阵。
+ *     · 寿命 2.2–3.2 秒，落到地面后停住并淡出，全部消失后不再更新矩阵。
  * ========================================================= */
 
 export const Confetti = (() => {
@@ -35,6 +35,7 @@ export const Confetti = (() => {
   let alive = 0;
   let count = MAX;
   let budget = 1;
+  let floorY = 0; // 地面高度：彩带落到这里就停住
   let rng: ReturnType<typeof createRng> = createRng(0xc0ffee);
 
   // 复用的矩阵与向量：初始化时创建，update 里不再分配
@@ -122,16 +123,17 @@ export const Confetti = (() => {
     alphaAttr.needsUpdate = true;
   }
 
-  /** 从洞杯向上喷出彩带 */
+  /** 从洞杯向上喷出彩带（y 是洞杯处的地面高度） */
   function emit(x: number, y: number, z: number): void {
     if (!mesh) return;
+    floorY = y + 0.03;
     const palette = PALETTE;
     for (let i = 0; i < count; i++) {
       const ang = rng() * Math.PI * 2;
       const up = F.speedMin + rng() * (F.speedMax - F.speedMin);
       const spread = rng() * F.spread;
       px[i] = x + (rng() - 0.5) * 0.4;
-      py[i] = y + rng() * 0.2;
+      py[i] = y + 0.1 + rng() * 0.2;
       pz[i] = z + (rng() - 0.5) * 0.4;
       vx[i] = Math.cos(ang) * spread * 0.5;
       vz[i] = Math.sin(ang) * spread * 0.5;
@@ -175,6 +177,16 @@ export const Confetti = (() => {
       px[i] += vx[i] * simDt;
       py[i] += vy[i] * simDt;
       pz[i] += vz[i] * simDt;
+      if (py[i] < floorY) {
+        // 落到地面：停住并减速，不再翻转，等寿命到了淡出
+        py[i] = floorY;
+        vy[i] = 0;
+        const settle = Math.max(0, 1 - 10 * simDt);
+        vx[i] *= settle;
+        vz[i] *= settle;
+        spinX[i] *= settle;
+        spinY[i] *= settle;
+      }
       rotX[i] += spinX[i] * simDt;
       rotY[i] += spinY[i] * simDt;
       const k = life[i] / maxLife[i];

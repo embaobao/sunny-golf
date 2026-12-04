@@ -691,15 +691,15 @@ export const Game = (() => {
       airborne,
     );
     Confetti.update(simDt);
-    // 风粒子只在对局状态显示：菜单画面必须逐像素不变
-    Wind.setPlaying(isPlaying());
+    // 风粒子只在开局后显示：菜单画面必须逐像素不变；盒子以镜头注视点为中心
+    Wind.setPlaying(GameState.current !== S.MENU);
     Wind.update(
       simDt,
       SceneManager.camera,
       SceneManager.renderer.domElement.height,
-      ballPos.x,
-      ballPos.y,
-      ballPos.z,
+      CameraController.lookX,
+      CameraController.lookY,
+      CameraController.lookZ,
     );
   }
 
@@ -1199,7 +1199,7 @@ export const Game = (() => {
     Effects.ring(h.x, h.y + 0.08, h.z, 0xffe45c, 5, 0.9);
     Effects.ring(h.x, h.y + 0.08, h.z, 0xffffff, 3, 0.6);
     burstHole(h.x, h.y + 0.3, h.z);
-    Confetti.emit(h.x, h.y + 0.2, h.z);
+    Confetti.emit(h.x, h.y, h.z);
     holeAnim.t = 0;
     holeAnim.fromX = ballPos.x;
     holeAnim.fromY = ballPos.y;

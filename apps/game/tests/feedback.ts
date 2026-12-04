@@ -253,6 +253,9 @@ for (const vp of VIEWPORTS) {
   // 再推进几帧，让彩带散开再截图
   await page.evaluate(() => window.SunnyGolf.Game._debug.advance(14, 1 / 60));
   await shot(page, vp.name + "-4-holed");
+  // 彩带落到地面后停住淡出（进洞约 1.6 秒后）
+  await page.evaluate(() => window.SunnyGolf.Game._debug.advance(84, 1 / 60));
+  await shot(page, vp.name + "-5-holed-late");
 
   await page.close();
 }

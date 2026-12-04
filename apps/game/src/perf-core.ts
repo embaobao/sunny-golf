@@ -26,7 +26,8 @@ export const QUALITY_LADDER: readonly QualityStep[] = [
 
 /**
  * 按 post 与 scale 找一档画质（地址栏覆盖参数时用）。
- * 找不到完全匹配的一档时，取 post 相同的第一档；再不行就用最上面一档。
+ * 找不到完全匹配的一档时（例如 grade 配 0.75 的分辨率），保留覆盖参数里的 post 与 scale，
+ * 特效预算取同 post 满分辨率那一档的预算再乘以分辨率系数。
  */
 export function findStep(post: PostMode, scale: number): QualityStep {
   let fallback: QualityStep | null = null;
@@ -35,7 +36,9 @@ export function findStep(post: PostMode, scale: number): QualityStep {
     if (step.post === post && step.scale === scale) return step;
     if (step.post === post && fallback === null) fallback = step;
   }
-  return fallback ?? QUALITY_LADDER[0];
+  const base = fallback ?? QUALITY_LADDER[0];
+  const s = scale > 0 ? (scale < 1 ? scale : 1) : 1;
+  return { post: post, scale: scale, fx: base.fx * s };
 }
 
 export interface AutoQualityOptions {

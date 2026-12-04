@@ -308,5 +308,15 @@ export const CameraController = (() => {
     get heightAboveFocus(): number {
       return Math.max(1, pos.y - look.y);
     },
+    /** 注视点（世界坐标）：特效以它为中心 */
+    get lookX(): number {
+      return look.x;
+    },
+    get lookY(): number {
+      return look.y;
+    },
+    get lookZ(): number {
+      return look.z;
+    },
   };
 })();
