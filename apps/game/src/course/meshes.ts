@@ -358,6 +358,53 @@ function buildCupAndFlag(course: GameCourse, group: THREE.Group, own: Owned): vo
   group.add(flag);
 
   const clothBase = Float32Array.from(clothGeo.attributes.position.array);
+  const clothIndexAttr = clothGeo.index;
+  if (!clothIndexAttr) throw new Error("旗面几何缺少索引");
+  const clothIndex = clothIndexAttr.array;
+  const clothPos = clothGeo.attributes.position.array;
+  const clothNor = clothGeo.attributes.normal.array;
+
+  /**
+   * 旗面法线：与 BufferGeometry.computeVertexNormals() 的结果逐位相同，
+   * 但直接读写类型化数组，不在每帧新建 8 个临时向量。
+   */
+  function updateClothNormals(): void {
+    const nor = clothNor;
+    for (let i = 0; i < nor.length; i++) nor[i] = 0;
+    for (let i = 0; i < clothIndex.length; i += 3) {
+      const a = clothIndex[i] * 3;
+      const b = clothIndex[i + 1] * 3;
+      const c = clothIndex[i + 2] * 3;
+      const cbx = clothPos[c] - clothPos[b];
+      const cby = clothPos[c + 1] - clothPos[b + 1];
+      const cbz = clothPos[c + 2] - clothPos[b + 2];
+      const abx = clothPos[a] - clothPos[b];
+      const aby = clothPos[a + 1] - clothPos[b + 1];
+      const abz = clothPos[a + 2] - clothPos[b + 2];
+      const nx = cby * abz - cbz * aby;
+      const ny = cbz * abx - cbx * abz;
+      const nz = cbx * aby - cby * abx;
+      nor[a] += nx;
+      nor[a + 1] += ny;
+      nor[a + 2] += nz;
+      nor[b] += nx;
+      nor[b + 1] += ny;
+      nor[b + 2] += nz;
+      nor[c] += nx;
+      nor[c + 1] += ny;
+      nor[c + 2] += nz;
+    }
+    for (let i = 0; i < nor.length; i += 3) {
+      const x = nor[i];
+      const y = nor[i + 1];
+      const z = nor[i + 2];
+      const inv = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+      nor[i] = x * inv;
+      nor[i + 1] = y * inv;
+      nor[i + 2] = z * inv;
+    }
+    clothGeo.attributes.normal.needsUpdate = true;
+  }
   course.flag = flag;
   course.setFlagVisible = (visible: boolean): void => {
     flag.visible = visible;
@@ -374,7 +421,7 @@ function buildCupAndFlag(course: GameCourse, group: THREE.Group, own: Owned): vo
       pos.setY(i, clothBase[i * 3 + 1] - w * w * 0.12);
     }
     pos.needsUpdate = true;
-    clothGeo.computeVertexNormals();
+    updateClothNormals();
     // 水面波纹缓慢流动
     assets.rippleTex.offset.set(time * 0.012, time * 0.02);
   };

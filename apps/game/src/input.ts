@@ -36,7 +36,12 @@ export interface InputHandlers {
 export const InputController = (() => {
   let canvas!: HTMLCanvasElement;
   let handlers!: InputHandlers;
-  let gesture: Gesture | null = null;
+  // 进行中的手势：复用同一个对象，用 gestureActive 区分"有没有"
+  const gesture: Gesture = { type: "aim", id: 0, startX: 0, startY: 0, lastX: 0, lastY: 0 };
+  let gestureActive = false;
+  let originX = 0; // 画布左上角在视口中的位置与画布高度：初始化 / 尺寸变化时刷新
+  let originY = 0;
+  let canvasHeight = 1;
   const ignoredTouches = new Set<number | string>(); // 已取消手势的手指，抬起前不再响应
   const keys = { left: false, right: false };
 
@@ -53,6 +58,9 @@ export const InputController = (() => {
     window.addEventListener("blur", cancelAll);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("resize", measure);
+    window.addEventListener("orientationchange", measure);
+    measure();
 
     // 禁止浏览器默认手势：双指缩放、长按菜单、双击缩放
     const prevent = (e: Event): void => {
@@ -64,14 +72,22 @@ export const InputController = (() => {
     document.addEventListener("dblclick", prevent);
   }
 
+  /** 读取画布的位置与高度并缓存：拖动时不再每次查询布局 */
+  function measure(): void {
+    const rect = canvas.getBoundingClientRect();
+    originX = rect.left;
+    originY = rect.top;
+    canvasHeight = Math.max(1, canvas.clientHeight || rect.height);
+  }
+
   function inShotZone(y: number): boolean {
-    return y >= canvas.clientHeight * (1 - Config.INPUT.shotZoneRatio);
+    return y >= canvasHeight * (1 - Config.INPUT.shotZoneRatio);
   }
 
   /** 满力度所需的拖动长度（像素），随屏幕高度自适应 */
   function maxPullPx(): number {
     return clamp(
-      canvas.clientHeight * Config.INPUT.maxPullRatio,
+      canvasHeight * Config.INPUT.maxPullRatio,
       Config.INPUT.maxPullMinPx,
       Config.INPUT.maxPullMaxPx,
     );
@@ -83,26 +99,33 @@ export const InputController = (() => {
     clientY: number,
     forceLook: boolean,
   ): void {
-    const rect = canvas.getBoundingClientRect();
-    const x = clientX - rect.left,
-      y = clientY - rect.top;
+    measure(); // 每次手势开始时取一次基准，拖动过程中沿用
+    const x = clientX - originX,
+      y = clientY - originY;
     const wantAim = !forceLook && inShotZone(y);
     if (wantAim && handlers.canAim()) {
-      gesture = { type: "aim", id: id, startX: x, startY: y, lastX: x, lastY: y };
+      gesture.type = "aim";
+      gesture.id = id;
+      gesture.startX = gesture.lastX = x;
+      gesture.startY = gesture.lastY = y;
+      gestureActive = true;
       handlers.onAimStart(x, y);
     } else if (!wantAim && handlers.canLook()) {
-      gesture = { type: "look", id: id, startX: x, startY: y, lastX: x, lastY: y };
+      gesture.type = "look";
+      gesture.id = id;
+      gesture.startX = gesture.lastX = x;
+      gesture.startY = gesture.lastY = y;
+      gestureActive = true;
     } else {
       ignoredTouches.add(id); // 当前状态不接受这个手势
     }
   }
 
   function moveGesture(clientX: number, clientY: number): void {
+    if (!gestureActive) return;
     const g = gesture;
-    if (!g) return;
-    const rect = canvas.getBoundingClientRect();
-    const x = clientX - rect.left,
-      y = clientY - rect.top;
+    const x = clientX - originX,
+      y = clientY - originY;
     if (g.type === "aim") {
       handlers.onAimMove(x, y);
     } else {
@@ -113,9 +136,9 @@ export const InputController = (() => {
   }
 
   function endGesture(cancelled: boolean): void {
+    if (!gestureActive) return;
     const g = gesture;
-    gesture = null;
-    if (!g) return;
+    gestureActive = false;
     if (g.type === "aim") {
       if (cancelled) handlers.onAimCancel("cancelled");
       else handlers.onAimEnd();
@@ -127,12 +150,12 @@ export const InputController = (() => {
     e.preventDefault(); // 阻止滚动 / 缩放等浏览器行为
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
-      if (gesture) {
+      if (gestureActive) {
         // 第二根手指按下：安全取消当前手势
         if (gesture.type === "aim") handlers.onAimCancel("second-touch");
         ignoredTouches.add(gesture.id);
         ignoredTouches.add(t.identifier);
-        gesture = null;
+        gestureActive = false;
         continue;
       }
       if (ignoredTouches.has(t.identifier)) continue;
@@ -142,7 +165,7 @@ export const InputController = (() => {
 
   function onTouchMove(e: TouchEvent): void {
     e.preventDefault();
-    if (!gesture || gesture.id === "mouse") return;
+    if (!gestureActive || gesture.id === "mouse") return;
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
       if (t.identifier === gesture.id) moveGesture(t.clientX, t.clientY);
@@ -154,7 +177,7 @@ export const InputController = (() => {
     for (let i = 0; i < e.changedTouches.length; i++) {
       const id = e.changedTouches[i].identifier;
       ignoredTouches.delete(id);
-      if (gesture && gesture.id === id) endGesture(e.type === "touchcancel");
+      if (gestureActive && gesture.id === id) endGesture(e.type === "touchcancel");
     }
   }
 
@@ -162,17 +185,17 @@ export const InputController = (() => {
   function onMouseDown(e: MouseEvent): void {
     if (e.button !== 0 && e.button !== 2) return;
     e.preventDefault();
-    if (gesture && gesture.id === "mouse") endGesture(true); // 上一次松开事件丢失时的兜底
-    if (gesture) return;
+    if (gestureActive && gesture.id === "mouse") endGesture(true); // 上一次松开事件丢失时的兜底
+    if (gestureActive) return;
     beginGesture("mouse", e.clientX, e.clientY, e.button === 2 || e.shiftKey);
   }
 
   function onMouseMove(e: MouseEvent): void {
-    if (gesture && gesture.id === "mouse") moveGesture(e.clientX, e.clientY);
+    if (gestureActive && gesture.id === "mouse") moveGesture(e.clientX, e.clientY);
   }
 
   function onMouseUp(_e: MouseEvent): void {
-    if (gesture && gesture.id === "mouse") endGesture(false);
+    if (gestureActive && gesture.id === "mouse") endGesture(false);
   }
 
   /* ---------- 键盘（桌面测试辅助） ---------- */
@@ -225,7 +248,7 @@ export const InputController = (() => {
   /** 取消所有进行中的手势（失焦 / 页面隐藏 / 窗口尺寸变化时调用） */
   function cancelAll(): void {
     keys.left = keys.right = false;
-    if (!gesture) return;
+    if (!gestureActive) return;
     if (gesture.id !== "mouse") ignoredTouches.add(gesture.id);
     endGesture(true);
   }
@@ -239,7 +262,7 @@ export const InputController = (() => {
       return (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
     },
     get isBusy(): boolean {
-      return gesture !== null;
+      return gestureActive;
     },
   };
 })();

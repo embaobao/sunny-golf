@@ -153,7 +153,12 @@ export interface Vec3Target {
 
 export interface Physics {
   ball: BallBody;
-  events: PhysicsEvent[];
+  /** 事件对象池：只有前 eventCount 项是尚未消费的事件，对象由物理实例复用 */
+  events: readonly PhysicsEvent[];
+  /** 尚未消费的事件数 */
+  eventCount: number;
+  /** 消费完事件后调用 */
+  clearEvents(): void;
   setCourse(course: CourseModel): void;
   place(x: number, z: number): void;
   resetToLastSafe(): void;

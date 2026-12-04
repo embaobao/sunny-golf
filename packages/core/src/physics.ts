@@ -22,7 +22,7 @@ export function createPhysics(): Physics {
   let course: CourseModel | null = null;
 
   function requireCourse(): CourseModel {
-    if (!course) throw new Error("物理实例尚未设置球场");
+    if (!course) throw new Error("物理实例尚未设置球场"); // alloc-ok: 仅在未设置球场的异常路径上分配
     return course;
   }
 
@@ -58,8 +58,17 @@ export function createPhysics(): Physics {
   const ball = createBody();
   const ghost = createBody();
   const lastSafe = { x: 0, y: 0, z: 0 }; // 上一杆的位置（罚杆后回到这里）
-  const events: PhysicsEvent[] = []; // 本步产生的事件，由 Game 消费后清空
-  const NO_EVENTS: EventSink = { push() {} };
+  // 事件对象池：events 里前 eventCount 项是尚未消费的事件；对象只增不删，稳态下零分配
+  const events: PhysicsEvent[] = [];
+  for (let i = 0; i < 16; i++) {
+    events.push({ type: "stopped", x: 0, y: 0, z: 0, surface: "", speed: 0 });
+  }
+  let eventCount = 0;
+  const sink: EventSink = {
+    push(event: PhysicsEvent): void {
+      events[eventCount++] = event;
+    },
+  };
 
   /** 瞄准预览的结果（复用的缓冲区，避免每帧分配） */
   const preview: Preview = {
@@ -77,13 +86,25 @@ export function createPhysics(): Physics {
   }
 
   function emit(
-    out: EventSink,
+    out: EventSink | null,
     type: PhysicsEventType,
     s: BallBody,
     surface = "",
     speed = 0,
   ): void {
-    out.push({ type: type, x: s.x, y: s.y, z: s.z, surface: surface || "", speed: speed || 0 });
+    if (!out) return; // 预览路径不需要事件
+    let e = events[eventCount];
+    if (!e) {
+      e = { type: type, x: 0, y: 0, z: 0, surface: "", speed: 0 };
+      events.push(e);
+    }
+    e.type = type;
+    e.x = s.x;
+    e.y = s.y;
+    e.z = s.z;
+    e.surface = surface || "";
+    e.speed = speed || 0;
+    out.push(e);
   }
 
   /** 按球杆、方向、力度给球赋初速度 */
@@ -124,7 +145,7 @@ export function createPhysics(): Physics {
   }
 
   /** 树木碰撞：树干是竖直圆柱（反弹），树冠是球体（减速并向外推） */
-  function collideTrees(s: BallBody, dt: number, out: EventSink): void {
+  function collideTrees(s: BallBody, dt: number, out: EventSink | null): void {
     const trees = requireCourse().trees;
     if (!trees || !trees.length) return;
     let inAny = false;
@@ -173,7 +194,7 @@ export function createPhysics(): Physics {
   }
 
   /** 进洞判定：球心在洞杯半径内且速度足够低 */
-  function tryHole(s: BallBody, out: EventSink, fromAir: boolean): boolean {
+  function tryHole(s: BallBody, out: EventSink | null, fromAir: boolean): boolean {
     const h = requireCourse().hole;
     const dx = s.x - h.x;
     const dz = s.z - h.z;
@@ -206,7 +227,7 @@ export function createPhysics(): Physics {
    * 推进一步。这是整个物理的核心：飞行 / 弹跳 / 滚动 / 落水 / 出界 / 进洞都在这里。
    * s: 球状态；out: 事件收集器
    */
-  function integrate(s: BallBody, dt: number, out: EventSink): void {
+  function integrate(s: BallBody, dt: number, out: EventSink | null): void {
     const c = requireCourse();
     s.px = s.x;
     s.py = s.y;
@@ -383,7 +404,7 @@ export function createPhysics(): Physics {
     ball.vz = 0;
     ball.mode = "rest";
     ball.result = "";
-    events.length = 0;
+    clearEvents();
   }
 
   /** 罚杆后回到上一杆的位置 */
@@ -396,7 +417,7 @@ export function createPhysics(): Physics {
     ball.vz = 0;
     ball.mode = "rest";
     ball.result = "";
-    events.length = 0;
+    clearEvents();
   }
 
   /** 击球：记录安全位置并给球赋初速度 */
@@ -409,13 +430,13 @@ export function createPhysics(): Physics {
     ball.px = ball.x;
     ball.py = ball.y;
     ball.pz = ball.z;
-    events.length = 0;
+    clearEvents();
   }
 
   /** 推进一个固定步长 */
   function step(dt: number): void {
     if (ball.mode !== "air" && ball.mode !== "roll") return;
-    integrate(ball, dt, events);
+    integrate(ball, dt, sink);
   }
 
   /** 渲染插值位置：alpha ∈ [0,1) 表示当前帧落在上一步与这一步之间的位置 */
@@ -450,7 +471,7 @@ export function createPhysics(): Physics {
 
     const maxSteps = Math.ceil(P.maxShotTime / dt) + 4;
     for (let i = 0; i < maxSteps && (ghost.mode === "air" || ghost.mode === "roll"); i++) {
-      integrate(ghost, dt, NO_EVENTS);
+      integrate(ghost, dt, null);
       const justLanded = ghost.landed && preview.landingIndex < 0;
       if (justLanded) preview.landingIndex = n;
       const mode = modeOf(ghost);
@@ -480,9 +501,18 @@ export function createPhysics(): Physics {
     return Math.hypot(h.x - ball.x, h.z - ball.z);
   }
 
+  /** 消费完事件后调用：事件对象留在池里等待复用 */
+  function clearEvents(): void {
+    eventCount = 0;
+  }
+
   const api: Physics = {
     ball: ball,
     events: events,
+    get eventCount(): number {
+      return eventCount;
+    },
+    clearEvents: clearEvents,
     setCourse: setCourse,
     place: place,
     resetToLastSafe: resetToLastSafe,

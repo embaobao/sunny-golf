@@ -1,6 +1,7 @@
 import { h } from "@sunny-golf/ui";
 import type { Hot } from "../hot";
 import type { UIStore } from "../store";
+import { distText, intText } from "../text";
 
 /** 数字变化时的小动画：重新加类名并强制回流，让动画从头播放 */
 function bump(node: HTMLElement): void {
@@ -29,10 +30,10 @@ function createStat(
     const first = shown === null;
     shown = n;
     if (channel === "distance") {
-      value.textContent = n < 0 ? "—" : n + " m";
+      value.textContent = distText(n);
       return;
     }
-    value.textContent = String(n);
+    value.textContent = intText(n);
     if (!first) bump(value);
   });
   return h(

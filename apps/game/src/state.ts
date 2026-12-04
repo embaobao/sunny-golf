@@ -34,6 +34,11 @@ export type GameStateListener = (
   payload: Record<string, unknown>,
 ) => void;
 
+/** 没有附带数据时传给监听器的空对象（只读，模块级复用，避免每次迁移分配） */
+const NO_PAYLOAD: Record<string, unknown> = Object.freeze({});
+/** force() 传给监听器的数据 */
+const FORCED_PAYLOAD: Record<string, unknown> = Object.freeze({ forced: true });
+
 export const GameState = (() => {
   /** 允许的状态迁移表 */
   const TRANSITIONS: Record<GameStateName, GameStateName[]> = {
@@ -67,7 +72,7 @@ export const GameState = (() => {
     const prev = current;
     current = next;
     for (let i = 0; i < listeners.length; i++) {
-      listeners[i](next, prev, payload || {});
+      listeners[i](next, prev, payload || NO_PAYLOAD);
     }
     return true;
   }
@@ -77,7 +82,7 @@ export const GameState = (() => {
     const prev = current;
     current = next;
     for (let i = 0; i < listeners.length; i++) {
-      listeners[i](next, prev, { forced: true });
+      listeners[i](next, prev, FORCED_PAYLOAD);
     }
   }
 
@@ -90,8 +95,9 @@ export const GameState = (() => {
     is(state: GameStateName): boolean {
       return current === state;
     },
-    isAny(...states: GameStateName[]): boolean {
-      for (const state of states) if (current === state) return true;
+    /** 当前状态是否在 states 里。传模块级常量数组，避免每次调用分配 */
+    isAny(states: readonly GameStateName[]): boolean {
+      for (let i = 0; i < states.length; i++) if (current === states[i]) return true;
       return false;
     },
     can: can,

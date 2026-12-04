@@ -84,6 +84,12 @@ export const CameraController = (() => {
     ready = false;
   }
 
+  /** 把随时间累积的量复位（渲染基线用） */
+  function resetMotion(): void {
+    orbit = 0;
+    ready = false;
+  }
+
   /** 根据当前状态计算相机的目标位姿 */
   function computeTargets(dt: number, ctx: CameraContext): void {
     const st = ctx.state;
@@ -189,6 +195,7 @@ export const CameraController = (() => {
     setMode: setMode,
     toggleMode: toggleMode,
     snap: snap,
+    resetMotion: resetMotion,
     get mode(): "follow" | "top" {
       return mode;
     },

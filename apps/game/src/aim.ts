@@ -307,6 +307,11 @@ export const AimGuide = (() => {
     }
   }
 
+  /** 把随时间累积的量复位（渲染基线用） */
+  function resetMotion(): void {
+    dirPhase = 0;
+  }
+
   /** 每帧调用：推进动画并重画（点很少，开销可忽略） */
   function update(dt: number, time: number, viewScale: number): void {
     dirPhase = (dirPhase + dt * 2.2) % PV.dirSpacing;
@@ -326,6 +331,7 @@ export const AimGuide = (() => {
     showPreview: showPreview,
     hide: hide,
     setTopMarkers: setTopMarkers,
+    resetMotion: resetMotion,
     update: update,
   };
 })();

@@ -11,7 +11,7 @@ export interface BurstOptions {
   y: number;
   z: number;
   count?: number;
-  colors?: number[];
+  colors?: readonly number[];
   color?: number;
   speed?: number;
   up?: number;
@@ -140,7 +140,7 @@ export const Effects = (() => {
   function burst(o: BurstOptions): void {
     if (!points) return;
     const count = o.count || 12;
-    const colors = o.colors || [o.color || 0xffffff];
+    const colors = o.colors;
     const speed = o.speed || 3;
     const up = o.up || 0;
     const spread = o.spread == null ? 1 : o.spread;
@@ -157,7 +157,8 @@ export const Effects = (() => {
       vel[i3] = Math.cos(ang) * spread * sp + (o.vx || 0);
       vel[i3 + 1] = up * (0.5 + Math.random() * 0.8) + Math.random() * sp * 0.35;
       vel[i3 + 2] = Math.sin(ang) * spread * sp + (o.vz || 0);
-      color.set(colors[(Math.random() * colors.length) | 0]);
+      if (colors && colors.length) color.set(colors[(Math.random() * colors.length) | 0]);
+      else color.set(o.color || 0xffffff);
       col[i3] = color.r;
       col[i3 + 1] = color.g;
       col[i3 + 2] = color.b;
@@ -189,6 +190,19 @@ export const Effects = (() => {
       r.mesh.scale.setScalar(0.2);
       r.mesh.visible = true;
       return;
+    }
+  }
+
+  /** 立即清空全部粒子与光环（渲染基线复位用） */
+  function clear(): void {
+    for (let i = 0; i < MAX; i++) {
+      life[i] = 0;
+      alpha[i] = 0;
+      size[i] = 0;
+    }
+    for (let i = 0; i < rings.length; i++) {
+      rings[i].t = 0;
+      rings[i].mesh.visible = false;
     }
   }
 
@@ -235,5 +249,5 @@ export const Effects = (() => {
     }
   }
 
-  return { init: init, resize: resize, burst: burst, ring: ring, update: update };
+  return { init: init, resize: resize, burst: burst, ring: ring, clear: clear, update: update };
 })();

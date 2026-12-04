@@ -16,11 +16,11 @@ import { BallPhysics } from "./ball-physics";
 import { type CameraContext, CameraController } from "./camera";
 import { Config } from "./config";
 import { CourseBuilder, type GameCourse } from "./course/index";
-import { Effects } from "./effects";
+import { type BurstOptions, Effects } from "./effects";
 import { InputController } from "./input";
 import { SceneManager } from "./scene";
 import { GameState, type GameStateName } from "./state";
-import { byId, UIManager } from "./ui";
+import { type AimOverlayData, byId, UIManager } from "./ui";
 
 /* =========================================================
  * 13. Game —— 主循环与流程调度
@@ -82,6 +82,18 @@ export const Game = (() => {
   const S = GameState.S;
   const P = Config.PHYSICS;
 
+  // 状态集合：模块级常量数组，isAny() 不再为每次调用分配参数数组
+  const MOVING: readonly GameStateName[] = [S.BALL_FLYING, S.BALL_ROLLING];
+  const PLAYING: readonly GameStateName[] = [
+    S.AIMING,
+    S.CHARGING,
+    S.BALL_FLYING,
+    S.BALL_ROLLING,
+    S.PENALTY,
+    S.HOLED,
+  ];
+  const CLUB_SELECTABLE: readonly GameStateName[] = [S.AIMING, S.CHARGING];
+
   let course!: GameCourse;
   let courseReady = false;
   let holeIndex = 0;
@@ -93,10 +105,15 @@ export const Game = (() => {
   let paused = false;
   let lastFrameTime = 0;
   let ballHidden = false;
-  let holeAnim: HoleAnim | null = null; // 进洞动画
+  const holeAnim: HoleAnim = { t: 0, fromX: 0, fromY: 0, fromZ: 0 }; // 进洞动画
+  let holeAnimating = false;
   let bestTotal: number | null = null; // 个人最佳总杆数
   let previewDirty = false;
+  let frozen = false; // 调试用：冻结主循环，由 advance() 手动推进
+  let hudTick = 0;
   const timers: Timer[] = []; // 延时动作：随暂停冻结，随切洞 / 重开清空
+  const timerPool: Timer[] = []; // 用完的定时器对象放回这里复用
+  const NOOP = (): void => {};
   let timerGeneration = 0;
 
   const aim: AimState = {
@@ -140,9 +157,12 @@ export const Game = (() => {
     return course.surfaceAt(x, z) === "water" ? Math.max(h, course.waterLevel) : h;
   }
 
-  /** 延时执行；与游戏时间同步，暂停时不会流逝 */
+  /** 延时执行；与游戏时间同步，暂停时不会流逝。定时器对象来自对象池 */
   function after(seconds: number, fn: () => void): void {
-    timers.push({ t: seconds, fn: fn });
+    const timer = timerPool.pop() ?? { t: 0, fn: NOOP };
+    timer.t = seconds;
+    timer.fn = fn;
+    timers.push(timer);
   }
 
   function runTimers(dt: number): void {
@@ -154,19 +174,26 @@ export const Game = (() => {
         continue;
       }
       timers.splice(i, 1);
+      const fn = timer.fn;
+      timer.fn = NOOP;
+      timerPool.push(timer);
       const generation = timerGeneration;
-      timer.fn();
+      fn();
       if (generation !== timerGeneration) return; // 回调里重置了流程，剩余定时器作废
     }
   }
 
   function clearTimers(): void {
+    for (let i = 0; i < timers.length; i++) {
+      timers[i].fn = NOOP;
+      timerPool.push(timers[i]);
+    }
     timers.length = 0;
     timerGeneration++;
   }
 
   function isPlaying(): boolean {
-    return GameState.isAny(S.AIMING, S.CHARGING, S.BALL_FLYING, S.BALL_ROLLING, S.PENALTY, S.HOLED);
+    return GameState.isAny(PLAYING);
   }
 
   function scoreTitle(n: number, par: number, holed: boolean): string {
@@ -185,6 +212,163 @@ export const Game = (() => {
     if (diff <= -3) return Config.SCORE_TAGS["-3"];
     if (diff >= 4) return "+" + diff;
     return Config.SCORE_TAGS[String(diff)];
+  }
+
+  /* ---------- 粒子：复用同一个参数对象，避免每次发射都分配 ---------- */
+  const COLORS = {
+    hit: [0xffffff, 0xdff3ff],
+    tree: [0x3f9c40, 0x6cc24a, 0x2f8f52],
+    sand: [0xf3dfa2, 0xe6c98a, 0xfff0c4],
+    green: [0x8fe262, 0x6fcf55],
+    rough: [0x3f9c40, 0x2d7c3a],
+    fairway: [0x63c44b, 0x4aab42],
+    water: [0xffffff, 0xbfe9ff, 0x6fc8ff],
+    ob: [0xff5a4a, 0xffffff],
+    hole: [0xff4b4b, 0xffd23f, 0x4fc3ff, 0x8fe262, 0xffffff, 0xff8a3d],
+  } as const;
+
+  const burstOpts: BurstOptions = {
+    x: 0,
+    y: 0,
+    z: 0,
+    count: 0,
+    colors: COLORS.hit,
+    speed: 0,
+    up: 0,
+    spread: 1,
+    size: 0,
+    life: 0,
+    gravity: 9,
+    drag: 0.6,
+    radius: 0,
+  };
+
+  function burstHit(x: number, y: number, z: number, power: number): void {
+    const o = burstOpts;
+    o.x = x;
+    o.y = y;
+    o.z = z;
+    o.count = 8 + Math.round(power * 10);
+    o.colors = COLORS.hit;
+    o.speed = 1.6 + power * 2.4;
+    o.up = 1.2;
+    o.spread = 1;
+    o.size = 0.14;
+    o.life = 0.45;
+    o.gravity = 5;
+    o.drag = 0.6;
+    o.radius = 0;
+    Effects.burst(o);
+  }
+
+  function burstTree(x: number, y: number, z: number): void {
+    const o = burstOpts;
+    o.x = x;
+    o.y = y;
+    o.z = z;
+    o.count = 10;
+    o.colors = COLORS.tree;
+    o.speed = 2.6;
+    o.up = 1.5;
+    o.spread = 1;
+    o.size = 0.22;
+    o.life = 0.8;
+    o.gravity = 6;
+    o.drag = 0.6;
+    o.radius = 0;
+    Effects.burst(o);
+  }
+
+  function burstGround(
+    x: number,
+    y: number,
+    z: number,
+    surface: SurfaceKey,
+    strength: number,
+  ): void {
+    const o = burstOpts;
+    o.x = x;
+    o.y = y;
+    o.z = z;
+    if (surface === "sand") {
+      o.count = 14 + Math.round(strength * 16);
+      o.colors = COLORS.sand;
+      o.speed = 2.2 + strength * 2.5;
+      o.up = 3 + strength * 3;
+      o.spread = 0.9;
+      o.size = 0.2;
+      o.life = 0.75;
+      o.gravity = 12;
+      o.drag = 0.6;
+      o.radius = 0;
+    } else {
+      o.count = 6 + Math.round(strength * 10);
+      o.colors =
+        surface === "green" ? COLORS.green : surface === "rough" ? COLORS.rough : COLORS.fairway;
+      o.speed = 1.6 + strength * 2.5;
+      o.up = 2 + strength * 2.5;
+      o.spread = 0.8;
+      o.size = 0.16;
+      o.life = 0.6;
+      o.gravity = 11;
+      o.drag = 0.6;
+      o.radius = 0;
+    }
+    Effects.burst(o);
+  }
+
+  function burstWater(x: number, y: number, z: number): void {
+    const o = burstOpts;
+    o.x = x;
+    o.y = y;
+    o.z = z;
+    o.count = 46;
+    o.colors = COLORS.water;
+    o.speed = 3.4;
+    o.up = 7.5;
+    o.spread = 0.75;
+    o.size = 0.26;
+    o.life = 1.0;
+    o.gravity = 13;
+    o.drag = 0.6;
+    o.radius = 0.5;
+    Effects.burst(o);
+  }
+
+  function burstOb(x: number, y: number, z: number): void {
+    const o = burstOpts;
+    o.x = x;
+    o.y = y;
+    o.z = z;
+    o.count = 18;
+    o.colors = COLORS.ob;
+    o.speed = 3;
+    o.up = 3;
+    o.spread = 1;
+    o.size = 0.22;
+    o.life = 0.7;
+    o.gravity = 9;
+    o.drag = 0.6;
+    o.radius = 0;
+    Effects.burst(o);
+  }
+
+  function burstHole(x: number, y: number, z: number): void {
+    const o = burstOpts;
+    o.x = x;
+    o.y = y;
+    o.z = z;
+    o.count = 70;
+    o.colors = COLORS.hole;
+    o.speed = 4.5;
+    o.up = 8;
+    o.spread = 0.9;
+    o.size = 0.26;
+    o.life = 1.5;
+    o.gravity = 9;
+    o.drag = 0.9;
+    o.radius = 0.6;
+    Effects.burst(o);
   }
 
   function loadBest(): void {
@@ -297,7 +481,7 @@ export const Game = (() => {
     // 限制单帧时间增量：卡顿或切回前台时不会让物理"瞬移"
     const dt = Math.min(Math.max((now - lastFrameTime) / 1000, 0), P.maxFrameDelta);
     lastFrameTime = now;
-    if (paused) return;
+    if (frozen || paused) return;
     update(dt);
     SceneManager.render();
   }
@@ -313,7 +497,7 @@ export const Game = (() => {
     }
 
     // 物理：固定步长 + 累加器，与渲染帧率解耦
-    if (GameState.isAny(S.BALL_FLYING, S.BALL_ROLLING)) {
+    if (GameState.isAny(MOVING)) {
       accumulator += dt;
       let steps = 0;
       while (accumulator >= P.fixedTimeStep && steps < 12) {
@@ -321,7 +505,7 @@ export const Game = (() => {
         accumulator -= P.fixedTimeStep;
         steps++;
         handlePhysicsEvents();
-        if (!GameState.isAny(S.BALL_FLYING, S.BALL_ROLLING)) {
+        if (!GameState.isAny(MOVING)) {
           accumulator = 0;
           break;
         }
@@ -350,7 +534,7 @@ export const Game = (() => {
     Effects.update(dt);
     course.update(dt, time);
     SceneManager.update(dt);
-    UIManager.setDistance(BallPhysics.distanceToHole());
+    if (hudTick++ % 4 === 0) UIManager.setDistance(BallPhysics.distanceToHole());
   }
 
   /* ---------- 球的表现：位置、滚动旋转、贴地阴影 ---------- */
@@ -359,7 +543,7 @@ export const Game = (() => {
     const shadow = SceneManager.ballShadow;
     const R = P.ballRadius;
 
-    if (holeAnim) {
+    if (holeAnimating) {
       // 进洞：滑向洞心并下沉
       holeAnim.t += dt;
       const k = Math.min(1, holeAnim.t / 0.55);
@@ -371,7 +555,7 @@ export const Game = (() => {
       );
       mesh.scale.setScalar(1 - 0.3 * eased);
       if (k >= 1) {
-        holeAnim = null;
+        holeAnimating = false;
         ballHidden = true;
       }
     }
@@ -424,7 +608,7 @@ export const Game = (() => {
     strokes = 0;
     clearTimers();
     accumulator = 0;
-    holeAnim = null;
+    holeAnimating = false;
     ballHidden = false;
 
     if (courseReady) course.dispose();
@@ -510,7 +694,7 @@ export const Game = (() => {
   }
 
   function selectClub(id: string): void {
-    if (paused || !GameState.isAny(S.AIMING, S.CHARGING) || id === clubId) return;
+    if (paused || !GameState.isAny(CLUB_SELECTABLE) || id === clubId) return;
     clubId = id;
     UIManager.setClub(clubId);
     AudioManager.play("ui");
@@ -552,6 +736,19 @@ export const Game = (() => {
   }
 
   /* ---------- 击球手势 ---------- */
+
+  /** 蓄力橡皮筋：复用同一个数据对象，每次拖动只改字段 */
+  const aimOverlay: AimOverlayData = { sx: 0, sy: 0, cx: 0, cy: 0, power: 0 };
+
+  function publishAimOverlay(): void {
+    aimOverlay.sx = aim.sx;
+    aimOverlay.sy = aim.sy;
+    aimOverlay.cx = aim.cx;
+    aimOverlay.cy = aim.cy;
+    aimOverlay.power = aim.power;
+    UIManager.setAimOverlay(aimOverlay);
+  }
+
   function aimStart(x: number, y: number): void {
     aim.active = true;
     aim.sx = aim.cx = x;
@@ -563,7 +760,7 @@ export const Game = (() => {
     AudioManager.unlock();
     GameState.go(S.CHARGING);
     UIManager.setHint("", false);
-    UIManager.setAimOverlay({ sx: x, sy: y, cx: x, cy: y, power: 0 });
+    publishAimOverlay();
   }
 
   function aimMove(x: number, y: number): void {
@@ -578,7 +775,7 @@ export const Game = (() => {
     aim.yaw = aim.baseYaw + (length > 8 ? Math.atan2(-dx, dy) : 0);
     previewDirty = true;
     UIManager.setPower(aim.power);
-    UIManager.setAimOverlay({ sx: aim.sx, sy: aim.sy, cx: x, cy: y, power: aim.power });
+    publishAimOverlay();
   }
 
   function aimEnd(): void {
@@ -624,18 +821,7 @@ export const Game = (() => {
     AudioManager.play("swing", aim.power);
     AudioManager.play(lofted ? "hit" : "putt", aim.power);
     const b = BallPhysics.ball;
-    Effects.burst({
-      x: b.x,
-      y: b.y,
-      z: b.z,
-      count: 8 + Math.round(aim.power * 10),
-      colors: [0xffffff, 0xdff3ff],
-      speed: 1.6 + aim.power * 2.4,
-      up: 1.2,
-      size: 0.14,
-      life: 0.45,
-      gravity: 5,
-    });
+    burstHit(b.x, b.y, b.z, aim.power);
 
     GameState.go(lofted ? S.BALL_FLYING : S.BALL_ROLLING);
   }
@@ -645,7 +831,8 @@ export const Game = (() => {
    * ========================================================= */
   function handlePhysicsEvents(): void {
     const events = BallPhysics.events;
-    for (let i = 0; i < events.length; i++) {
+    const count = BallPhysics.eventCount;
+    for (let i = 0; i < count; i++) {
       const e = events[i];
       switch (e.type) {
         case "land":
@@ -654,18 +841,7 @@ export const Game = (() => {
           break;
         case "tree":
           AudioManager.play("tree");
-          Effects.burst({
-            x: e.x,
-            y: e.y,
-            z: e.z,
-            count: 10,
-            colors: [0x3f9c40, 0x6cc24a, 0x2f8f52],
-            speed: 2.6,
-            up: 1.5,
-            size: 0.22,
-            life: 0.8,
-            gravity: 6,
-          });
+          burstTree(e.x, e.y, e.z);
           break;
         case "lipOut":
           UIManager.toast("涮洞而出", "力气大了一点", "info", 1400);
@@ -684,7 +860,7 @@ export const Game = (() => {
           break;
       }
     }
-    events.length = 0;
+    BallPhysics.clearEvents();
   }
 
   /** 让游戏状态与球的物理状态保持一致（飞行 ⇄ 滚动） */
@@ -698,43 +874,9 @@ export const Game = (() => {
     const R = P.ballRadius;
     const y = e.y - R;
     const strength = clamp(e.speed / 18, 0.15, 1);
-    if (e.surface === "sand") {
-      AudioManager.play("sand", strength);
-      Effects.burst({
-        x: e.x,
-        y: y,
-        z: e.z,
-        count: 14 + Math.round(strength * 16),
-        colors: [0xf3dfa2, 0xe6c98a, 0xfff0c4],
-        speed: 2.2 + strength * 2.5,
-        up: 3 + strength * 3,
-        spread: 0.9,
-        size: 0.2,
-        life: 0.75,
-        gravity: 12,
-      });
-    } else {
-      if (e.speed > 2) AudioManager.play("bounce", e.speed);
-      const colors =
-        e.surface === "green"
-          ? [0x8fe262, 0x6fcf55]
-          : e.surface === "rough"
-            ? [0x3f9c40, 0x2d7c3a]
-            : [0x63c44b, 0x4aab42];
-      Effects.burst({
-        x: e.x,
-        y: y,
-        z: e.z,
-        count: 6 + Math.round(strength * 10),
-        colors: colors,
-        speed: 1.6 + strength * 2.5,
-        up: 2 + strength * 2.5,
-        spread: 0.8,
-        size: 0.16,
-        life: 0.6,
-        gravity: 11,
-      });
-    }
+    if (e.surface === "sand") AudioManager.play("sand", strength);
+    else if (e.speed > 2) AudioManager.play("bounce", e.speed);
+    burstGround(e.x, y, e.z, e.surface as SurfaceKey, strength);
     if (e.type === "land" && e.speed > 6) {
       Effects.ring(e.x, y + 0.08, e.z, 0xffffff, 1.6 + strength * 1.6, 0.45);
     }
@@ -759,44 +901,24 @@ export const Game = (() => {
     if (water) {
       AudioManager.play("water");
       const y = course.waterLevel + 0.1;
-      Effects.burst({
-        x: b.x,
-        y: y,
-        z: b.z,
-        count: 46,
-        colors: [0xffffff, 0xbfe9ff, 0x6fc8ff],
-        speed: 3.4,
-        up: 7.5,
-        spread: 0.75,
-        size: 0.26,
-        life: 1.0,
-        gravity: 13,
-        radius: 0.5,
-      });
+      burstWater(b.x, y, b.z);
       Effects.ring(b.x, y - 0.04, b.z, 0xffffff, 4.2, 0.9);
       Effects.ring(b.x, y - 0.04, b.z, 0xbfe9ff, 2.6, 0.6);
       ballHidden = true;
     } else {
       AudioManager.play("ob");
-      Effects.burst({
-        x: b.x,
-        y: b.y,
-        z: b.z,
-        count: 18,
-        colors: [0xff5a4a, 0xffffff],
-        speed: 3,
-        up: 3,
-        size: 0.22,
-        life: 0.7,
-      });
+      burstOb(b.x, b.y, b.z);
     }
 
-    after(1.9, () => {
-      BallPhysics.resetToLastSafe();
-      ballHidden = false;
-      if (strokes >= Config.RULES.maxStrokesPerHole) finishHole(false);
-      else beginTurn();
-    });
+    after(1.9, resumeAfterPenalty);
+  }
+
+  /** 罚杆动画结束后：球回到上一杆的位置并继续（杆数用尽则结束本洞） */
+  function resumeAfterPenalty(): void {
+    BallPhysics.resetToLastSafe();
+    ballHidden = false;
+    if (strokes >= Config.RULES.maxStrokesPerHole) finishHole(false);
+    else beginTurn();
   }
 
   function onHoled(): void {
@@ -812,25 +934,17 @@ export const Game = (() => {
     AudioManager.play("hole");
     Effects.ring(h.x, h.y + 0.08, h.z, 0xffe45c, 5, 0.9);
     Effects.ring(h.x, h.y + 0.08, h.z, 0xffffff, 3, 0.6);
-    Effects.burst({
-      x: h.x,
-      y: h.y + 0.3,
-      z: h.z,
-      count: 70,
-      colors: [0xff4b4b, 0xffd23f, 0x4fc3ff, 0x8fe262, 0xffffff, 0xff8a3d],
-      speed: 4.5,
-      up: 8,
-      spread: 0.9,
-      size: 0.26,
-      life: 1.5,
-      gravity: 9,
-      drag: 0.9,
-      radius: 0.6,
-    });
-    holeAnim = { t: 0, fromX: ballPos.x, fromY: ballPos.y, fromZ: ballPos.z };
-    after(2.2, () => {
-      finishHole(true);
-    });
+    burstHole(h.x, h.y + 0.3, h.z);
+    holeAnim.t = 0;
+    holeAnim.fromX = ballPos.x;
+    holeAnim.fromY = ballPos.y;
+    holeAnim.fromZ = ballPos.z;
+    holeAnimating = true;
+    after(2.2, finishHoled);
+  }
+
+  function finishHoled(): void {
+    finishHole(true);
   }
 
   function onBallStopped(): void {
@@ -872,17 +986,20 @@ export const Game = (() => {
       return;
     }
     UIManager.fade(true);
-    after(0.3, () => {
-      loadHole(holeIndex + 1);
-      beginTurn();
-      UIManager.fade(false);
-      UIManager.toast(
-        "第 " + (holeIndex + 1) + " 洞",
-        course.def.name + " · 标准杆 " + course.def.par,
-        "info",
-        2400,
-      );
-    });
+    after(0.3, enterNextHole);
+  }
+
+  /** 转场结束后：切到下一洞并开始新的一杆 */
+  function enterNextHole(): void {
+    loadHole(holeIndex + 1);
+    beginTurn();
+    UIManager.fade(false);
+    UIManager.toast(
+      "第 " + (holeIndex + 1) + " 洞",
+      course.def.name + " · 标准杆 " + course.def.par,
+      "info",
+      2400,
+    );
   }
 
   function gameOver(): void {
@@ -922,6 +1039,35 @@ export const Game = (() => {
     AudioManager.play("fanfare");
   }
 
+  /* ---------- 渲染基线 / 性能测试用的调试钩子 ---------- */
+
+  /** 冻结 / 恢复主循环 */
+  function freeze(flag: boolean): void {
+    frozen = flag;
+  }
+
+  /** 把所有随时间累积的量复位到初始值 */
+  function reset(): void {
+    time = 0;
+    accumulator = 0;
+    hudTick = 0;
+    clearTimers();
+    SceneManager.resetMotion();
+    AimGuide.resetMotion();
+    CameraController.resetMotion();
+    Effects.clear();
+  }
+
+  /** 以固定步长推进若干帧（不渲染） */
+  function advance(steps: number, dt: number): void {
+    for (let i = 0; i < steps; i++) update(dt);
+  }
+
+  /** 立即渲染一帧 */
+  function renderNow(): void {
+    SceneManager.render();
+  }
+
   /** 供调试 / 自动化测试读取的状态快照 */
   function getSnapshot(): GameSnapshot {
     const b = BallPhysics.ball;
@@ -954,6 +1100,10 @@ export const Game = (() => {
       beginTurn: beginTurn,
       selectClub: selectClub,
       setPaused: setPaused,
+      freeze: freeze,
+      reset: reset,
+      advance: advance,
+      renderNow: renderNow,
       get course(): GameCourse {
         return course;
       },

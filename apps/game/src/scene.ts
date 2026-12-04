@@ -3,43 +3,65 @@ import * as THREE from "three";
 import { Config } from "./config";
 import { CourseBuilder, type GameCourse } from "./course/index";
 import { Effects } from "./effects";
+import { type PostMode, RenderPipeline } from "./render-pipeline";
 
 /* =========================================================
  * 5. SceneManager —— 场景 / 渲染器 / 相机 / 天空与远景
  *    只负责"画"，不含任何玩法逻辑。
+ *    云朵与远山各自合成一个 InstancedMesh：远景的绘制调用从几十次降到两次。
  * ========================================================= */
 
 /** 云朵的漂移参数 */
 interface CloudData {
   angle: number;
+  /** 初始角度：渲染基线复位用 */
+  angle0: number;
   radius: number;
   height: number;
   speed: number;
 }
 
-/** 远山的位置参数 */
+/** 远山的位置与尺寸 */
 interface HillData {
   angle: number;
   radius: number;
+  sx: number;
+  sy: number;
+  sz: number;
 }
+
+const CLOUD_COUNT = 11;
+const HILL_COUNT = 18;
 
 export const SceneManager = (() => {
   let renderer!: THREE.WebGLRenderer;
   let scene!: THREE.Scene;
   let camera!: THREE.PerspectiveCamera;
+  let pipeline!: RenderPipeline;
   let sky!: THREE.Mesh;
-  let cloudGroup!: THREE.Group;
-  let hillGroup!: THREE.Group;
+  let cloudMesh!: THREE.InstancedMesh;
+  let hillMesh!: THREE.InstancedMesh;
   let ballMesh!: THREE.Mesh;
   let ballShadow!: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   let course: GameCourse | null = null;
   let sunDir!: THREE.Vector3;
-  let center!: THREE.Vector3; // 延迟到 init() 中创建（那时 THREE 才加载完成）
-  const clouds: THREE.Group[] = [];
+  let center!: THREE.Vector3; // 延迟到 init() 中创建
+  let pixelRatioScale = 1;
+  let cloudMatrix!: THREE.Matrix4;
+  let worldMatrix!: THREE.Matrix4;
+  let dummy!: THREE.Object3D;
+  const clouds: CloudData[] = [];
+  const cloudScale: number[] = [];
+  const cloudStart: number[] = []; // 每朵云第一个团块在实例数组里的下标
+  const puffLocal: THREE.Matrix4[] = []; // 团块相对云心的本地矩阵
+  const hills: HillData[] = [];
 
   function init(canvas: HTMLCanvasElement): void {
     sunDir = new THREE.Vector3();
     center = new THREE.Vector3();
+    cloudMatrix = new THREE.Matrix4();
+    worldMatrix = new THREE.Matrix4();
+    dummy = new THREE.Object3D();
     try {
       renderer = new THREE.WebGLRenderer({
         canvas: canvas,
@@ -74,6 +96,7 @@ export const SceneManager = (() => {
     buildClouds();
     buildHills();
     buildBall();
+    pipeline = new RenderPipeline(renderer, scene, camera);
     resize();
   }
 
@@ -119,10 +142,8 @@ export const SceneManager = (() => {
     scene.add(ground);
   }
 
-  /** 云朵：几个压扁的球体组成一朵，绕场地中心缓慢漂移 */
+  /** 云朵：几个压扁的球体组成一朵，绕场地中心缓慢漂移。全部团块合成一个 InstancedMesh */
   function buildClouds(): void {
-    cloudGroup = new THREE.Group();
-    scene.add(cloudGroup);
     const geo = new THREE.SphereGeometry(1, 10, 8);
     const mat = new THREE.MeshLambertMaterial({
       color: Config.COLORS.cloud,
@@ -131,11 +152,11 @@ export const SceneManager = (() => {
       fog: false,
     });
     const rng = createRng(99);
-    for (let i = 0; i < 11; i++) {
-      const cloud = new THREE.Group();
+    const puff = new THREE.Object3D();
+    for (let i = 0; i < CLOUD_COUNT; i++) {
       const puffs = 4 + Math.floor(rng() * 3);
+      cloudStart.push(puffLocal.length);
       for (let k = 0; k < puffs; k++) {
-        const puff = new THREE.Mesh(geo, mat);
         const s = 6 + rng() * 6;
         puff.position.set(
           (k - (puffs - 1) / 2) * 9 + (rng() - 0.5) * 4,
@@ -143,33 +164,42 @@ export const SceneManager = (() => {
           (rng() - 0.5) * 7,
         );
         puff.scale.set(s * 1.25, s * 0.72, s);
-        cloud.add(puff);
+        puff.updateMatrix();
+        puffLocal.push(puff.matrix.clone());
       }
-      cloud.scale.setScalar(0.8 + rng() * 1.1);
-      cloud.userData = {
-        angle: rng() * Math.PI * 2,
+      cloudScale.push(0.8 + rng() * 1.1);
+      const angle = rng() * Math.PI * 2;
+      clouds.push({
+        angle: angle,
+        angle0: angle,
         radius: 220 + rng() * 520,
         height: 85 + rng() * 70,
         speed: 1.4 + rng() * 1.6,
-      };
-      clouds.push(cloud);
-      cloudGroup.add(cloud);
+      });
     }
+    cloudMesh = new THREE.InstancedMesh(geo, mat, puffLocal.length);
+    cloudMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    cloudMesh.frustumCulled = false; // 远景环绕全场，整批绘制比逐个剔除更省
+    scene.add(cloudMesh);
   }
 
-  /** 远山：围在场地外围的一圈压扁球体，被雾染成淡蓝绿色 */
+  /** 远山：围在场地外围的一圈压扁球体，被雾染成淡蓝绿色。全部合成一个 InstancedMesh */
   function buildHills(): void {
-    hillGroup = new THREE.Group();
-    scene.add(hillGroup);
     const geo = new THREE.SphereGeometry(1, 14, 8);
     const mat = new THREE.MeshLambertMaterial({ color: Config.COLORS.hill });
     const rng = createRng(5);
-    for (let i = 0; i < 18; i++) {
-      const hill = new THREE.Mesh(geo, mat);
-      hill.userData = { angle: (i / 18) * Math.PI * 2 + rng() * 0.2, radius: 820 + rng() * 260 };
-      hill.scale.set(150 + rng() * 130, 38 + rng() * 55, 150 + rng() * 130);
-      hillGroup.add(hill);
+    for (let i = 0; i < HILL_COUNT; i++) {
+      hills.push({
+        angle: (i / HILL_COUNT) * Math.PI * 2 + rng() * 0.2,
+        radius: 820 + rng() * 260,
+        sx: 150 + rng() * 130,
+        sy: 38 + rng() * 55,
+        sz: 150 + rng() * 130,
+      });
     }
+    hillMesh = new THREE.InstancedMesh(geo, mat, HILL_COUNT);
+    hillMesh.frustumCulled = false;
+    scene.add(hillMesh);
   }
 
   /** 高尔夫球：带凹点纹理（滚动时能看出旋转）和一块贴地阴影 */
@@ -217,24 +247,43 @@ export const SceneManager = (() => {
     scene.add(ballShadow);
   }
 
-  function layoutScenery(): void {
+  /** 云朵绕场地中心漂移；每帧重算全部团块的世界矩阵（几十个矩阵，开销可忽略） */
+  function updateClouds(dt: number): void {
+    let n = 0;
     for (let i = 0; i < clouds.length; i++) {
-      const u = clouds[i].userData as CloudData;
-      clouds[i].position.set(
+      const u = clouds[i];
+      u.angle += (u.speed * dt) / u.radius;
+      const scale = cloudScale[i];
+      cloudMatrix.makeScale(scale, scale, scale);
+      cloudMatrix.setPosition(
         center.x + Math.cos(u.angle) * u.radius,
         u.height,
         center.z + Math.sin(u.angle) * u.radius,
       );
+      const end = i + 1 < clouds.length ? cloudStart[i + 1] : puffLocal.length;
+      for (let k = cloudStart[i]; k < end; k++) {
+        worldMatrix.multiplyMatrices(cloudMatrix, puffLocal[k]);
+        cloudMesh.setMatrixAt(n++, worldMatrix);
+      }
     }
-    for (let i = 0; i < hillGroup.children.length; i++) {
-      const hill = hillGroup.children[i],
-        u = hill.userData as HillData;
-      hill.position.set(
-        center.x + Math.cos(u.angle) * u.radius,
+    cloudMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** 把远景摆到当前球场周围（云的角度不变） */
+  function layoutScenery(): void {
+    updateClouds(0);
+    for (let i = 0; i < hills.length; i++) {
+      const h = hills[i];
+      dummy.position.set(
+        center.x + Math.cos(h.angle) * h.radius,
         Config.TERRAIN.edgeY - 6,
-        center.z + Math.sin(u.angle) * u.radius,
+        center.z + Math.sin(h.angle) * h.radius,
       );
+      dummy.scale.set(h.sx, h.sy, h.sz);
+      dummy.updateMatrix();
+      hillMesh.setMatrixAt(i, dummy.matrix);
     }
+    hillMesh.instanceMatrix.needsUpdate = true;
   }
 
   /** 切换球洞：移除旧球场，挂上新球场，并把远景移到新球场周围 */
@@ -254,27 +303,43 @@ export const SceneManager = (() => {
   function resize(): void {
     const w = Math.max(1, window.innerWidth),
       h = Math.max(1, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Config.RENDER.maxPixelRatio));
+    const pixelRatio =
+      Math.min(window.devicePixelRatio || 1, Config.RENDER.maxPixelRatio) * pixelRatioScale;
+    renderer.setPixelRatio(pixelRatio);
     renderer.setSize(w, h, false);
+    pipeline.setSize(w, h, pixelRatio);
     camera.aspect = w / h;
     camera.fov = w >= h ? Config.CAMERA.fovLandscape : Config.CAMERA.fovPortrait;
     camera.updateProjectionMatrix();
     Effects.resize(renderer.domElement.height, camera.fov);
   }
 
+  /** 设置后期模式与像素比系数（自动降档用），立即生效 */
+  function setQuality(post: PostMode, scale: number): void {
+    pipeline.setMode(post);
+    pixelRatioScale = scale;
+    resize();
+  }
+
+  /** 把随时间累积的量复位（渲染基线用） */
+  function resetMotion(): void {
+    for (let i = 0; i < clouds.length; i++) clouds[i].angle = clouds[i].angle0;
+    updateClouds(0);
+  }
+
   function update(dt: number): void {
-    for (let i = 0; i < clouds.length; i++) {
-      const cloud = clouds[i],
-        u = cloud.userData as CloudData;
-      u.angle += (u.speed * dt) / u.radius;
-      cloud.position.x = center.x + Math.cos(u.angle) * u.radius;
-      cloud.position.z = center.z + Math.sin(u.angle) * u.radius;
-    }
+    updateClouds(dt);
     sky.position.copy(camera.position);
   }
 
   function render(): void {
-    renderer.render(scene, camera);
+    pipeline.render();
+  }
+
+  /** 渲染一帧并返回本帧的绘制调用数（调试 / 测试用） */
+  function countDrawCalls(): number {
+    pipeline.render();
+    return renderer.info.render.calls;
   }
 
   return {
@@ -283,6 +348,9 @@ export const SceneManager = (() => {
     update: update,
     render: render,
     setCourse: setCourse,
+    setQuality: setQuality,
+    resetMotion: resetMotion,
+    countDrawCalls: countDrawCalls,
     get scene(): THREE.Scene {
       return scene;
     },
@@ -300,6 +368,9 @@ export const SceneManager = (() => {
     },
     get sunDir(): THREE.Vector3 {
       return sunDir;
+    },
+    get postMode(): PostMode {
+      return pipeline.postMode;
     },
     setBallVisible(visible: boolean): void {
       ballMesh.visible = visible;
