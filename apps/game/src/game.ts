@@ -914,12 +914,10 @@ export const Game = (() => {
     UIManager.toast("第 1 洞", course.def.name + " · 标准杆 " + course.def.par, "info", 2400);
   }
 
-  /** 新的一轮：本轮的星级与金币重新计数，连击也从头开始（历史最长留在档案里） */
+  /** 新的一轮：本轮的星级与金币重新计数；连击跨轮保留（历史最长在档案里） */
   function resetRound(): void {
     roundStars = 0;
     roundCoins = 0;
-    getProfile().stats.streak = 0;
-    saveProfile();
   }
 
   /** 根据距离和地面推荐球杆 */
@@ -1411,6 +1409,10 @@ export const Game = (() => {
     } else {
       bestText = "个人最佳：" + bestTotal + " 杆";
     }
+    // 完成一轮：档案里的轮数加一
+    const profile = getProfile();
+    profile.stats.rounds += 1;
+    saveProfile();
     UIManager.showSummary({
       rows: rows,
       total: total,
@@ -1419,7 +1421,7 @@ export const Game = (() => {
       bestText: bestText,
       stars: roundStars,
       coins: roundCoins,
-      streak: getProfile().stats.streak,
+      streak: profile.stats.streak,
     });
     AudioManager.play("fanfare");
   }

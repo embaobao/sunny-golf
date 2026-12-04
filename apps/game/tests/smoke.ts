@@ -532,6 +532,88 @@ expect(kept.coins === reward.coins, "刷新后金币应保留，实际 " + kept.
 expect(kept.hud === String(reward.coins), "刷新后 HUD 金币应保留，实际 " + kept.hud);
 expect(kept.stars === "3", "刷新后累计星数应保留，实际 " + kept.stars);
 
+/* ---------- 第二轮：真实流程走完三洞——连击跨轮累计，总结算累加轮数 ---------- */
+await page.getByRole("button", { name: "开始挥杆" }).click();
+await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "aiming", null, {
+  timeout: 15000,
+});
+const second = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  d.freeze(true);
+  const open = () => document.querySelector('[data-slot="screen"][data-open="true"]');
+  const stat = (name: string) =>
+    open()?.querySelector('[data-stat="' + name + '"]')?.textContent ?? null;
+  const holes: {
+    button: string | null;
+    streak: string | null;
+    total: string | null;
+    record: boolean;
+  }[] = [];
+  for (let i = 0; i < 3; i++) {
+    d.puttToHole();
+    let n = 0;
+    while (G.Game.getSnapshot().state !== "holeSummary" && n < 1200) {
+      d.advance(1, 1 / 60);
+      n++;
+    }
+    const panel = open();
+    holes.push({
+      button: panel?.querySelector('[data-slot="button"]')?.textContent ?? null,
+      streak: stat("coin-streak"),
+      total: stat("coins"),
+      record: panel?.querySelector<HTMLElement>('[data-slot="new-record"]')?.hidden === true,
+    });
+    // 点面板上的主按钮（下一洞 / 查看总成绩）；转场由游戏内定时器推进
+    panel?.querySelector<HTMLElement>('[data-slot="button"]')?.click();
+    const end = i === 2 ? "gameOver" : "aiming";
+    n = 0;
+    while (G.Game.getSnapshot().state !== end && n < 600) {
+      d.advance(1, 1 / 60);
+      n++;
+    }
+  }
+  const profile = G.Profile.getProfile();
+  return {
+    holes,
+    title: open()?.querySelector("h2")?.textContent ?? null,
+    roundStars: stat("round-stars"),
+    roundCoins: stat("round-coins"),
+    roundStreak: stat("round-streak"),
+    rounds: profile.stats.rounds,
+    streak: profile.stats.streak,
+    coins: G.Game.getSnapshot().coins,
+    hud: document.querySelector('[data-slot="coin-value"]')?.textContent ?? null,
+  };
+});
+
+expect(second.holes.length === 3, "第二轮应打完三洞");
+expect(second.holes[0]?.button === "下一洞", "第 1 洞面板按钮 " + second.holes[0]?.button);
+expect(second.holes[2]?.button === "查看总成绩", "第 3 洞面板按钮 " + second.holes[2]?.button);
+expect(second.holes[0]?.record === true, "第 1 洞不是新纪录，「新纪录」应隐藏");
+expect(second.holes[1]?.record === false, "第 2 洞是新纪录，「新纪录」应显示");
+expect(second.holes[2]?.record === false, "第 3 洞是新纪录，「新纪录」应显示");
+const wantStreak = ["10", "15", "20"];
+const wantTotal = ["144", "149", "154"];
+for (let i = 0; i < 3; i++) {
+  const no = "第 " + (i + 1) + " 洞";
+  expect(
+    second.holes[i]?.streak === wantStreak[i],
+    no + "连击金币应为 " + wantStreak[i] + "，实际 " + second.holes[i]?.streak,
+  );
+  expect(
+    second.holes[i]?.total === wantTotal[i],
+    no + "合计应为 " + wantTotal[i] + "，实际 " + second.holes[i]?.total,
+  );
+}
+expect(second.title === "总杆数 3", "总结算标题 " + second.title);
+expect(second.roundStars === "9", "本轮星数应为 9，实际 " + second.roundStars);
+expect(second.roundCoins === "447", "本轮金币应为 447，实际 " + second.roundCoins);
+expect(second.roundStreak === "4", "总结算连击应为 4（跨轮累计），实际 " + second.roundStreak);
+expect(second.rounds === 1, "完成一轮后档案轮数应为 1，实际 " + second.rounds);
+expect(second.streak === 4, "档案连击应为 4，实际 " + second.streak);
+expect(second.coins === 586, "两轮后金币应为 586，实际 " + second.coins);
+expect(second.hud === "586", "HUD 金币应为 586，实际 " + second.hud);
 await browser.close();
 if (problems.length) {
   console.error(problems.join("\n"));
