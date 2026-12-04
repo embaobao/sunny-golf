@@ -15,11 +15,9 @@
   · 模块划分：Config / GameState / SceneManager / CourseBuilder / BallPhysics /
               CameraController / InputController / UIManager / AudioManager / Game
               （另有 Utils、Effects、AimGuide 三个辅助模块）
-  · 源码按模块拆分在 src/，构建产物是单个 public/index.html
+  · 源码按模块拆分在 src/，Vite 构建产物是单个 dist/index.html
 -->
-<style>
-/*__INLINE_CSS__*/
-</style>
+<link rel="stylesheet" href="/src/styles.css" />
 </head>
 <body>
 <canvas id="scene" tabindex="-1" aria-label="3D 高尔夫球场"></canvas>
@@ -172,8 +170,6 @@
   </div>
 </div>
 
-<script>
-/*__INLINE_JS__*/
-</script>
+<script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -4,8 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun run scripts/build.ts",
-    "dev": "bun run scripts/serve.ts",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
     "test:smoke": "bun run tests/smoke.ts",
     "test:parity": "bun run tests/parity.ts"
   },
@@ -15,6 +16,10 @@
     "three": "0.160.0"
   },
   "devDependencies": {
-    "@types/three": "0.160.0"
+    "@tailwindcss/vite": "4.3.5",
+    "@types/three": "0.160.0",
+    "tailwindcss": "4.3.5",
+    "vite": "8.4.1",
+    "vite-plugin-singlefile": "2.3.4"
   }
 }
