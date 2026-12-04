@@ -1,0 +1,4023 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="theme-color" content="#7cc7ff" />
+<meta name="format-detection" content="telephone=no" />
+<title>晴空高尔夫 3D · 移动端高尔夫模拟</title>
+<!--
+  晴空高尔夫 3D —— 单文件移动端 3D 高尔夫游戏
+  · 仅依赖 Three.js（CDN 引入，多源自动回退），所有模型 / 材质 / 贴图 / 音效均由代码生成
+  · 模块划分：Config / GameState / SceneManager / CourseBuilder / BallPhysics /
+              CameraController / InputController / UIManager / AudioManager / Game
+              （另有 Utils、Effects、AimGuide 三个辅助模块）
+-->
+<style>
+/* =========================================================
+ * 设计令牌
+ * ========================================================= */
+:root {
+  --ink: #10382b;                 /* 深绿墨色（不用纯黑） */
+  --ink-soft: rgba(16, 56, 43, .7);
+  --glass: rgba(255, 255, 255, .28);
+  --glass-strong: rgba(255, 255, 255, .52);
+  --glass-line: rgba(255, 255, 255, .62);
+  --accent: #ff7a3d;              /* 活力橙：主操作 */
+  --accent-deep: #d9541a;
+  --sun: #ffd23f;
+  --flag: #ff4b4b;
+  --sky: #7cc7ff;
+  --radius-xl: 28px;
+  --radius-lg: 22px;
+  --radius-md: 16px;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  /* 圆润字体栈：优先各平台自带的圆体，不加载外部字体。
+   * 故意不放 Windows 幼圆（YouYuan）：它没有粗体且字形覆盖不全，
+   * 同一行文字会混用不同粗细的字体。 */
+  --font: ui-rounded, "SF Pro Rounded", "Yuanti SC", "HarmonyOS Sans SC", "MiSans",
+          "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui,
+          -apple-system, "Segoe UI", sans-serif;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+}
+
+/* =========================================================
+ * 基础与移动端防误触
+ * ========================================================= */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden;
+  background: var(--sky);
+  overscroll-behavior: none;
+  touch-action: none;
+  -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none;
+}
+body { position: fixed; inset: 0; font-family: var(--font); color: var(--ink); }
+button { font: inherit; color: inherit; cursor: pointer; -webkit-appearance: none; appearance: none; }
+[hidden] { display: none !important; }
+
+#scene {
+  position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+  touch-action: none; outline: none;
+}
+
+/* =========================================================
+ * 毛玻璃基元
+ * ========================================================= */
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  border: 1px solid var(--glass-line);
+  box-shadow: 0 10px 28px rgba(18, 74, 54, .18), inset 0 1px 0 rgba(255, 255, 255, .55);
+  border-radius: var(--radius-md);
+}
+
+/* =========================================================
+ * HUD
+ * ========================================================= */
+.hud {
+  position: fixed; inset: 0; z-index: 10; pointer-events: none;
+  padding: calc(10px + var(--safe-t)) calc(12px + var(--safe-r))
+           calc(12px + var(--safe-b)) calc(12px + var(--safe-l));
+  display: flex; flex-direction: column; justify-content: space-between;
+  opacity: 0; transition: opacity .4s ease;
+}
+.hud.is-on { opacity: 1; }
+
+.hud-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+
+.hole-card { padding: 10px 14px 9px; min-width: 150px; }
+.hole-card__title { display: flex; align-items: baseline; gap: 8px; font-weight: 800; font-size: 17px; letter-spacing: .02em; white-space: nowrap; }
+.hole-card__par { font-size: 12px; font-weight: 700; color: var(--ink-soft); }
+.hole-card__par b { color: var(--ink); font-size: 14px; }
+.hole-card__stats { display: flex; gap: 14px; margin-top: 5px; }
+.hole-card__stats small { display: block; font-size: 10.5px; font-weight: 700; color: var(--ink-soft); }
+.hole-card__stats b { font-size: 19px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.hole-card__stats b.is-bump { animation: bump .4s var(--ease-out); }
+@keyframes bump { 0% { transform: scale(1); } 35% { transform: scale(1.45); color: var(--accent-deep); } 100% { transform: scale(1); } }
+
+.hud-actions { display: flex; gap: 7px; pointer-events: auto; }
+.icon-btn {
+  width: 48px; height: 48px; padding: 0; border-radius: 15px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  transition: transform .12s ease, background .2s ease;
+}
+.icon-btn:active { transform: scale(.9); background: var(--glass-strong); }
+.icon-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.icon-btn span { font-size: 9.5px; font-weight: 800; line-height: 1; }
+.icon-btn .is-off { display: none; }
+.icon-btn.is-muted .is-on { display: none; }
+.icon-btn.is-muted .is-off { display: block; }
+
+/* 事件提示（大字） */
+.toast {
+  position: fixed; left: 50%; top: 23%; z-index: 12; pointer-events: none;
+  transform: translate(-50%, -50%) scale(.7); opacity: 0;
+  font-weight: 900; font-size: clamp(28px, 8vw, 46px); letter-spacing: .04em;
+  color: #fff; white-space: nowrap; text-align: center;
+  text-shadow: 0 3px 0 rgba(16, 56, 43, .38), 0 12px 26px rgba(16, 56, 43, .38);
+  transition: opacity .22s ease, transform .5s var(--ease-out);
+}
+.toast.is-on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+.toast small { display: block; margin-top: 2px; font-size: .4em; font-weight: 800; letter-spacing: .06em; }
+.toast[data-tone="good"] { color: #fff7c2; }
+.toast[data-tone="bad"] { color: #ffd9d2; }
+
+/* 底部：提示 + 力度条 + 球杆 */
+.hud-bottom { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+
+.hint-pill {
+  padding: 6px 13px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+  color: var(--ink); white-space: nowrap; max-width: 100%;
+  transition: opacity .3s ease, transform .3s var(--ease-out);
+}
+.hint-pill.is-dim { opacity: 0; transform: translateY(6px); }
+.hint-pill i { font-style: normal; display: inline-block; margin-right: 4px; animation: nudge 1.6s ease-in-out infinite; }
+@keyframes nudge { 0%, 100% { transform: translateY(-2px); } 50% { transform: translateY(3px); } }
+
+.power-card { display: flex; align-items: center; gap: 10px; width: min(440px, 100%); padding: 9px 14px; }
+.power-card__label { font-size: 12px; font-weight: 800; color: var(--ink-soft); }
+.power-bar { flex: 1; height: 12px; border-radius: 999px; background: rgba(16, 56, 43, .16); overflow: hidden; }
+.power-bar__fill {
+  height: 100%; width: 100%; border-radius: inherit; transform-origin: left center; transform: scaleX(0);
+  background: linear-gradient(90deg, #ffe45c 0%, #ffb23f 48%, #ff6a3d 100%);
+  transition: transform .06s linear;
+}
+.power-card__value { min-width: 46px; text-align: right; font-size: 15px; font-weight: 900; font-variant-numeric: tabular-nums; }
+
+.club-bar { display: flex; gap: 6px; padding: 6px; border-radius: var(--radius-lg); pointer-events: auto; }
+.club-btn {
+  min-width: 92px; min-height: 54px; padding: 6px 12px; border: 0; border-radius: 16px; background: transparent;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  transition: background .2s ease, color .2s ease, transform .12s ease, box-shadow .2s ease;
+}
+.club-btn b { font-size: 15.5px; font-weight: 900; letter-spacing: .06em; }
+.club-btn small { font-size: 10.5px; font-weight: 700; opacity: .72; white-space: nowrap; }
+.club-btn:active { transform: scale(.95); }
+.club-btn[aria-checked="true"] { background: var(--ink); color: #f3ffe9; box-shadow: 0 6px 14px rgba(16, 56, 43, .3); }
+.club-btn:disabled { opacity: .45; cursor: default; }
+
+/* 蓄力橡皮筋（SVG 覆盖层） */
+.aim-overlay { position: fixed; inset: 0; z-index: 11; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity .15s ease; }
+.aim-overlay.is-on { opacity: 1; }
+.aim-overlay line { stroke-linecap: round; }
+.aim-band-shadow { stroke: rgba(16, 56, 43, .28); stroke-width: 7; }
+.aim-band { stroke: #fff; stroke-width: 3.5; stroke-dasharray: 2 9; }
+.aim-anchor { fill: rgba(255, 255, 255, .22); stroke: #fff; stroke-width: 2.5; }
+.aim-knob { fill: rgba(255, 255, 255, .4); stroke: #fff; stroke-width: 3; }
+.aim-knob-core { fill: var(--sun); transition: fill .1s linear; }
+
+/* 全屏闪光 / 转场 */
+.flash { position: fixed; inset: 0; z-index: 13; pointer-events: none; opacity: 0; background: #fff; }
+.flash.is-on { animation: flash .55s ease-out; }
+@keyframes flash { 0% { opacity: 1; } 100% { opacity: 0; } }
+.fade { position: fixed; inset: 0; z-index: 40; pointer-events: none; opacity: 0; background: #dff3ff; transition: opacity .22s ease; }
+.fade.is-on { opacity: 1; }
+
+/* =========================================================
+ * 面板（开始 / 暂停 / 帮助 / 单洞成绩 / 总结算）
+ * ========================================================= */
+.screen {
+  position: fixed; inset: 0; z-index: 30; display: grid; place-items: center;
+  padding: calc(16px + var(--safe-t)) calc(16px + var(--safe-r))
+           calc(16px + var(--safe-b)) calc(16px + var(--safe-l));
+  background: rgba(12, 46, 36, .3);
+  opacity: 0; visibility: hidden;
+  transition: opacity .28s ease, visibility 0s linear .28s;
+}
+.screen.is-open { opacity: 1; visibility: visible; transition: opacity .28s ease; }
+.screen--clear { background: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(12, 46, 36, .22) 100%); }
+
+.panel {
+  width: min(420px, 100%); max-height: 100%; overflow: auto; -webkit-overflow-scrolling: touch;
+  padding: 24px 22px 22px; border-radius: var(--radius-xl);
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+  border: 1px solid var(--glass-line);
+  box-shadow: 0 24px 60px rgba(12, 46, 36, .28), inset 0 1px 0 rgba(255, 255, 255, .7);
+  transform: translateY(16px) scale(.97);
+  transition: transform .5s var(--ease-out);
+  touch-action: pan-y;
+}
+.screen.is-open .panel { transform: none; }
+.panel__kicker { margin: 0 0 4px; font-size: 12px; font-weight: 800; letter-spacing: .14em; color: var(--ink-soft); }
+.panel__title { margin: 0 0 14px; font-size: clamp(26px, 7vw, 34px); font-weight: 900; letter-spacing: .03em; line-height: 1.15; }
+.panel__text { margin: 0 0 14px; font-size: 14.5px; font-weight: 600; line-height: 1.65; color: var(--ink); }
+.panel__actions { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
+
+.btn-primary, .btn-ghost {
+  min-height: 52px; padding: 12px 20px; border-radius: 18px; font-size: 17px; font-weight: 900;
+  letter-spacing: .08em; transition: transform .1s ease, box-shadow .1s ease, background .2s ease;
+}
+.btn-primary {
+  border: 0; color: #fff; background: linear-gradient(180deg, #ff9a52 0%, var(--accent) 100%);
+  box-shadow: 0 5px 0 var(--accent-deep), 0 14px 24px rgba(217, 84, 26, .32);
+  text-shadow: 0 1px 0 rgba(120, 40, 0, .35);
+}
+.btn-primary:active { transform: translateY(4px); box-shadow: 0 1px 0 var(--accent-deep), 0 6px 12px rgba(217, 84, 26, .3); }
+.btn-ghost { border: 1px solid var(--glass-line); background: rgba(255, 255, 255, .42); color: var(--ink); }
+.btn-ghost:active { transform: scale(.98); background: rgba(255, 255, 255, .62); }
+
+/* 开始界面 */
+.start-wrap { width: min(440px, 100%); text-align: center; }
+.start-kicker { margin: 0 0 6px; font-size: 12px; font-weight: 800; letter-spacing: .32em; color: #fff; text-shadow: 0 2px 8px rgba(16, 56, 43, .45); }
+.title {
+  margin: 0; font-size: clamp(40px, 13vw, 68px); font-weight: 900; letter-spacing: .06em; line-height: 1.1;
+  color: #fff; text-shadow: 0 2px 0 #c9ecff, 0 4px 0 #9ad6ff, 0 6px 0 #62b6f7, 0 16px 30px rgba(18, 84, 140, .38);
+}
+.start-sub { margin: 10px 0 20px; font-size: 14px; font-weight: 800; letter-spacing: .12em; color: #fff; text-shadow: 0 2px 8px rgba(16, 56, 43, .5); }
+.start-card { padding: 18px 18px 18px; border-radius: var(--radius-xl); text-align: left; }
+.howto { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 9px; }
+.howto li { display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; line-height: 1.4; }
+.howto b {
+  display: grid; place-items: center; height: 32px; border-radius: 11px; background: var(--ink); color: #f3ffe9;
+  font-size: 13px; font-weight: 900; letter-spacing: .06em;
+}
+.start-card .btn-primary { width: 100%; }
+
+/* 单洞成绩 */
+.score-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.score-row > div { padding: 10px 8px; border-radius: 14px; background: rgba(255, 255, 255, .46); text-align: center; }
+.score-row small { display: block; font-size: 11px; font-weight: 800; color: var(--ink-soft); }
+.score-row b { font-size: 26px; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.2; }
+
+/* 总结算 */
+.summary-table { width: 100%; border-collapse: collapse; font-size: 14.5px; font-weight: 700; }
+.summary-table th { padding: 6px 4px; font-size: 11px; font-weight: 800; letter-spacing: .08em; color: var(--ink-soft); text-align: left; border-bottom: 1.5px solid rgba(16, 56, 43, .18); }
+.summary-table td { padding: 8px 4px; border-bottom: 1px solid rgba(16, 56, 43, .1); font-variant-numeric: tabular-nums; }
+.summary-table td:last-child, .summary-table th:last-child { text-align: right; }
+.summary-table tr.is-total td { border-bottom: 0; font-weight: 900; font-size: 16px; }
+.tag { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 900; background: rgba(16, 56, 43, .12); }
+.tag.is-under { background: var(--sun); }
+.tag.is-over { background: rgba(255, 75, 75, .16); color: #a8231b; }
+.summary-best { margin: 10px 0 0; font-size: 12.5px; font-weight: 800; color: var(--ink-soft); }
+
+/* 帮助 */
+.help-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.help-list li { display: grid; grid-template-columns: 52px 1fr; gap: 10px; font-size: 14px; font-weight: 600; line-height: 1.55; }
+.help-list b { font-weight: 900; }
+.help-keys { margin: 14px 0 0; padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, .42); font-size: 12.5px; font-weight: 700; line-height: 1.7; color: var(--ink-soft); }
+kbd { display: inline-block; min-width: 20px; padding: 0 5px; border-radius: 6px; background: var(--ink); color: #f3ffe9; font: inherit; font-size: 11px; text-align: center; }
+
+/* 启动画面 */
+.boot { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px; text-align: center;
+  background: linear-gradient(180deg, #5db4ff 0%, #bfe6ff 62%, #e9f8ff 100%); transition: opacity .5s ease, visibility 0s linear .5s; }
+.boot.is-done { opacity: 0; visibility: hidden; }
+.boot__title { margin: 0 0 6px; font-size: clamp(34px, 11vw, 56px); font-weight: 900; letter-spacing: .06em; color: #fff;
+  text-shadow: 0 2px 0 #c9ecff, 0 4px 0 #9ad6ff, 0 6px 0 #62b6f7; }
+.boot__status { margin: 14px 0 0; font-size: 14px; font-weight: 800; letter-spacing: .1em; color: #1c5a86; }
+.boot__bar { width: 180px; height: 8px; margin: 18px auto 0; border-radius: 999px; background: rgba(255, 255, 255, .5); overflow: hidden; }
+.boot__bar::after { content: ""; display: block; width: 40%; height: 100%; border-radius: inherit; background: var(--accent); animation: slide 1.1s ease-in-out infinite; }
+@keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(260%); } }
+.boot__error { margin: 16px auto 0; max-width: 340px; padding: 14px; border-radius: 16px; background: rgba(255, 255, 255, .7); font-size: 13.5px; font-weight: 700; line-height: 1.6; color: #8a2a1c; }
+.boot__retry { margin-top: 12px; }
+
+/* =========================================================
+ * 横屏适配：球杆竖排在左下，力度条在右下
+ * ========================================================= */
+@media (orientation: landscape) {
+  .hud-bottom {
+    display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "club hint power";
+    align-items: end; gap: 12px;
+  }
+  .club-bar { grid-area: club; flex-direction: column; }
+  .hint-pill { grid-area: hint; justify-self: center; margin-bottom: 6px; }
+  .power-card { grid-area: power; width: min(300px, 34vw); }
+  .start-wrap { width: min(760px, 100%); display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 28px; align-items: center; text-align: left; }
+  .start-head { text-align: left; }
+  .start-wrap .title { font-size: clamp(30px, 6.2vw, 56px); white-space: nowrap; }
+  .start-wrap .start-sub { white-space: nowrap; }
+  .panel { width: min(520px, 100%); }
+}
+@media (orientation: landscape) and (max-height: 480px) {
+  .hole-card { padding: 7px 12px 6px; }
+  .hole-card__stats b { font-size: 16px; }
+  .club-btn { min-width: 84px; min-height: 44px; padding: 4px 10px; }
+  .club-btn b { font-size: 14px; }
+  .icon-btn { width: 44px; height: 44px; }
+  .panel { padding: 16px 18px; }
+  .panel__title { margin-bottom: 8px; font-size: 24px; }
+  .howto { gap: 5px; margin-bottom: 10px; }
+  .start-sub { margin: 6px 0 0; }
+  .btn-primary, .btn-ghost { min-height: 46px; padding: 8px 16px; }
+  /* 矮横屏：收紧总结算面板，让「重新开始」不用滚动就能看到 */
+  .screen { padding-top: calc(8px + var(--safe-t)); padding-bottom: calc(8px + var(--safe-b)); }
+  .summary-table { font-size: 13.5px; }
+  .summary-table td { padding: 5px 4px; }
+  .summary-best { margin-top: 6px; }
+  .panel__actions { margin-top: 10px; }
+}
+@media (max-width: 350px) {
+  .hud-top { flex-wrap: wrap; }
+  .club-btn { min-width: 0; flex: 1; }
+  .hint-pill { font-size: 11.5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hint-pill i { animation: none; }
+}
+</style>
+</head>
+<body>
+<canvas id="scene" tabindex="-1" aria-label="3D 高尔夫球场"></canvas>
+
+<!-- ================= HUD ================= -->
+<div id="hud" class="hud">
+  <header class="hud-top">
+    <div class="glass hole-card">
+      <div class="hole-card__title">
+        <span id="hud-hole">第 1 洞</span>
+        <span class="hole-card__par">标准杆 <b id="hud-par">3</b></span>
+      </div>
+      <div class="hole-card__stats">
+        <div><small>本洞</small><b id="hud-strokes">0</b></div>
+        <div><small>总计</small><b id="hud-total">0</b></div>
+        <div><small>距洞</small><b id="hud-dist">—</b></div>
+      </div>
+    </div>
+    <div class="hud-actions">
+      <button id="btn-view" class="glass icon-btn" type="button" aria-label="切换视角">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span id="btn-view-label">俯视</span>
+      </button>
+      <button id="btn-sound" class="glass icon-btn" type="button" aria-label="音效开关">
+        <svg class="is-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5H4z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+        <svg class="is-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+        <span>音效</span>
+      </button>
+      <button id="btn-pause" class="glass icon-btn" type="button" aria-label="暂停">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13M15.5 5.5v13"/></svg>
+        <span>暂停</span>
+      </button>
+    </div>
+  </header>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <footer class="hud-bottom">
+    <div id="hint" class="glass hint-pill"><i>↓</i><span id="hint-text">上半屏拖动转视角 · 下半屏按住下拉蓄力</span></div>
+    <div class="glass power-card">
+      <span class="power-card__label">力度</span>
+      <div class="power-bar"><div id="power-fill" class="power-bar__fill"></div></div>
+      <span id="power-value" class="power-card__value">0%</span>
+    </div>
+    <div id="club-bar" class="glass club-bar" role="radiogroup" aria-label="球杆选择">
+      <button class="club-btn" type="button" role="radio" data-club="driver" aria-checked="true"><b>木杆</b><small>1W · 远距</small></button>
+      <button class="club-btn" type="button" role="radio" data-club="iron" aria-checked="false"><b>铁杆</b><small>7I · 高抛</small></button>
+      <button class="club-btn" type="button" role="radio" data-club="putter" aria-checked="false"><b>推杆</b><small>PT · 贴地</small></button>
+    </div>
+  </footer>
+</div>
+
+<!-- 蓄力橡皮筋 -->
+<svg id="aim-overlay" class="aim-overlay" aria-hidden="true">
+  <line id="aim-band-shadow" class="aim-band-shadow" x1="0" y1="0" x2="0" y2="0" />
+  <line id="aim-band" class="aim-band" x1="0" y1="0" x2="0" y2="0" />
+  <circle id="aim-anchor" class="aim-anchor" r="13" cx="0" cy="0" />
+  <circle id="aim-knob" class="aim-knob" r="24" cx="0" cy="0" />
+  <circle id="aim-knob-core" class="aim-knob-core" r="9" cx="0" cy="0" />
+</svg>
+
+<div id="flash" class="flash"></div>
+<div id="fade" class="fade"></div>
+
+<!-- ================= 开始界面 ================= -->
+<section id="screen-start" class="screen screen--clear" aria-labelledby="start-title">
+  <div class="start-wrap">
+    <div class="start-head">
+      <p class="start-kicker">SUNNY GOLF · 3D</p>
+      <h1 id="start-title" class="title">晴空高尔夫</h1>
+      <p class="start-sub">三洞巡回 · 触控挥杆 · 真实弹道</p>
+    </div>
+    <div class="glass start-card">
+      <ol class="howto">
+        <li><b>瞄准</b><span>在上半屏左右拖动，转动视角对准球洞</span></li>
+        <li><b>蓄力</b><span>在下半屏按住并向后拉，拉得越长力度越大</span></li>
+        <li><b>击球</b><span>松手挥杆；拉回起点可取消</span></li>
+      </ol>
+      <button id="btn-start" class="btn-primary" type="button">开始挥杆</button>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 暂停 ================= -->
+<section id="screen-pause" class="screen" aria-labelledby="pause-title">
+  <div class="panel">
+    <p class="panel__kicker">PAUSED</p>
+    <h2 id="pause-title" class="panel__title">已暂停</h2>
+    <div class="panel__actions">
+      <button id="btn-resume" class="btn-primary" type="button">继续比赛</button>
+      <button id="btn-help" class="btn-ghost" type="button">玩法说明</button>
+      <button id="btn-restart-pause" class="btn-ghost" type="button">重新开始</button>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 玩法说明 ================= -->
+<section id="screen-help" class="screen" aria-labelledby="help-title">
+  <div class="panel">
+    <p class="panel__kicker">HOW TO PLAY</p>
+    <h2 id="help-title" class="panel__title">玩法说明</h2>
+    <ul class="help-list">
+      <li><b>视角</b><span>在上半屏拖动可转动视角，瞄准线会跟着转；右上角可切换「俯视 / 跟随」。</span></li>
+      <li><b>击球</b><span>在下半屏按住并向后拉：拉的方向决定击球方向（反向），拉的长度决定力度。松手击球，拉回起点取消。虚线会实时预览弹道与落点。</span></li>
+      <li><b>球杆</b><span>木杆打得远、铁杆弧度高、推杆贴地滚。果岭上推杆时，预览线就是滚动路线。</span></li>
+      <li><b>规则</b><span>落水或出界罚 1 杆并回到上一杆位置；沙坑、长草会拖慢球速。每洞最多 10 杆。</span></li>
+    </ul>
+    <p class="help-keys">桌面端：<kbd>←</kbd> <kbd>→</kbd> 转动视角 · <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> 换杆 · <kbd>V</kbd> 切换视角 · <kbd>M</kbd> 静音 · <kbd>Esc</kbd> 暂停</p>
+    <div class="panel__actions"><button id="btn-help-close" class="btn-primary" type="button">知道了</button></div>
+  </div>
+</section>
+
+<!-- ================= 单洞成绩 ================= -->
+<section id="screen-hole" class="screen" aria-labelledby="hole-title">
+  <div class="panel">
+    <p id="hole-kicker" class="panel__kicker">第 1 洞 · 标准杆 3</p>
+    <h2 id="hole-title" class="panel__title">标准杆</h2>
+    <div class="score-row">
+      <div><small>本洞杆数</small><b id="hole-strokes">3</b></div>
+      <div><small>标准杆</small><b id="hole-par">3</b></div>
+      <div><small>累计</small><b id="hole-total">3</b></div>
+    </div>
+    <div class="panel__actions"><button id="btn-next" class="btn-primary" type="button">下一洞</button></div>
+  </div>
+</section>
+
+<!-- ================= 总结算 ================= -->
+<section id="screen-summary" class="screen" aria-labelledby="summary-title">
+  <div class="panel">
+    <p class="panel__kicker">三洞巡回赛 · 完赛</p>
+    <h2 id="summary-title" class="panel__title">总杆数 12</h2>
+    <p id="summary-rel" class="panel__text">平标准杆</p>
+    <table class="summary-table">
+      <thead><tr><th>球洞</th><th>标准杆</th><th>杆数</th><th>成绩</th></tr></thead>
+      <tbody id="summary-body"></tbody>
+    </table>
+    <p id="summary-best" class="summary-best"></p>
+    <div class="panel__actions"><button id="btn-restart" class="btn-primary" type="button">重新开始</button></div>
+  </div>
+</section>
+
+<!-- ================= 启动画面 ================= -->
+<div id="boot" class="boot">
+  <div>
+    <p class="boot__title">晴空高尔夫</p>
+    <div id="boot-bar" class="boot__bar"></div>
+    <p id="boot-status" class="boot__status">正在加载 3D 引擎…</p>
+    <div id="boot-error" class="boot__error" hidden></div>
+    <button id="boot-retry" class="btn-ghost boot__retry" type="button" hidden>重新加载</button>
+  </div>
+</div>
+
+<script>
+(function () {
+'use strict';
+/* =========================================================
+ * 0. Three.js 加载器
+ *    单文件不能打包依赖，因此从 CDN 动态加载，并按顺序自动回退，
+ *    兼顾国内网络环境（首选 npmmirror）。
+ * ========================================================= */
+let THREE = null;                     // 加载完成后由 Game 启动流程注入
+
+const THREE_SOURCES = {
+  // ES Module 源（首选）
+  module: [
+    'https://registry.npmmirror.com/three/0.160.0/files/build/three.module.js',
+    'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js',
+    'https://unpkg.com/three@0.160.0/build/three.module.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.module.min.js'
+  ],
+  // 经典全局脚本源（模块加载全部失败时兜底，API 与上面同版本）
+  classic: [
+    'https://registry.npmmirror.com/three/0.160.0/files/build/three.min.js',
+    'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js',
+    'https://unpkg.com/three@0.160.0/build/three.min.js'
+  ]
+};
+const SOURCE_TIMEOUT_MS = 15000;
+
+/** 给 Promise 加超时，避免某个 CDN 无响应时一直卡住 */
+function withTimeout(promise, ms) {
+  return new Promise(function (resolve, reject) {
+    const timer = setTimeout(function () { reject(new Error('timeout')); }, ms);
+    promise.then(
+      function (value) { clearTimeout(timer); resolve(value); },
+      function (err) { clearTimeout(timer); reject(err); }
+    );
+  });
+}
+
+function loadClassicScript(url) {
+  return new Promise(function (resolve, reject) {
+    const script = document.createElement('script');
+    script.src = url;
+    script.async = true;
+    script.crossOrigin = 'anonymous';
+    script.onload = function () { script.remove(); resolve(); };
+    script.onerror = function () { script.remove(); reject(new Error('script error')); };
+    document.head.appendChild(script);
+  });
+}
+
+async function loadThree() {
+  for (const url of THREE_SOURCES.module) {
+    try {
+      const mod = await withTimeout(import(url), SOURCE_TIMEOUT_MS);
+      if (mod && mod.WebGLRenderer) return mod;
+    } catch (err) { /* 换下一个源 */ }
+  }
+  for (const url of THREE_SOURCES.classic) {
+    try {
+      await withTimeout(loadClassicScript(url), SOURCE_TIMEOUT_MS);
+      if (window.THREE && window.THREE.WebGLRenderer) return window.THREE;
+    } catch (err) { /* 换下一个源 */ }
+  }
+  throw new Error('无法从任何 CDN 加载 Three.js');
+}
+
+/* =========================================================
+ * 1. Utils —— 通用数学与工具函数
+ * ========================================================= */
+const Utils = {
+  DEG: Math.PI / 180,
+
+  clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); },
+  lerp(a, b, t) { return a + (b - a) * t; },
+
+  /** 平滑阶跃：edge0 → 0，edge1 → 1 */
+  smoothstep(edge0, edge1, x) {
+    const t = Utils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+    return t * t * (3 - 2 * t);
+  },
+
+  /** 与帧率无关的指数平滑：lambda 越大，跟随越快 */
+  damp(current, target, lambda, dt) {
+    return current + (target - current) * (1 - Math.exp(-lambda * dt));
+  },
+
+  /** 把角度规整到 (-π, π] */
+  wrapAngle(a) {
+    a = (a + Math.PI) % (Math.PI * 2);
+    if (a < 0) a += Math.PI * 2;
+    return a - Math.PI;
+  },
+
+  dampAngle(current, target, lambda, dt) {
+    return current + Utils.wrapAngle(target - current) * (1 - Math.exp(-lambda * dt));
+  },
+
+  /** 点 (px,pz) 到线段 (ax,az)-(bx,bz) 的距离 */
+  distToSegment(px, pz, ax, az, bx, bz) {
+    const abx = bx - ax, abz = bz - az;
+    const len2 = abx * abx + abz * abz;
+    let t = len2 > 0 ? ((px - ax) * abx + (pz - az) * abz) / len2 : 0;
+    t = Utils.clamp(t, 0, 1);
+    return Math.hypot(px - (ax + abx * t), pz - (az + abz * t));
+  },
+
+  /** 可复现的伪随机数（mulberry32）：同一个种子生成同一座球场 */
+  createRng(seed) {
+    let s = seed >>> 0;
+    return function () {
+      s = (s + 0x6D2B79F5) | 0;
+      let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  },
+
+  /** 顶点明暗用的确定性哈希，返回 [0,1) */
+  hash2(x, z) {
+    const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+    return s - Math.floor(s);
+  },
+
+  /**
+   * 航向角约定：yaw = 0 时方向为 -Z，yaw 增大向右（+X）转。
+   * 方向向量 = (sin yaw, 0, -cos yaw)
+   */
+  yawTo(dx, dz) { return Math.atan2(dx, -dz); },
+
+  /** 相对标准杆的显示：E / +2 / -1 */
+  formatRelative(diff) {
+    if (diff === 0) return 'E';
+    return diff > 0 ? '+' + diff : String(diff);
+  }
+};
+
+/* =========================================================
+ * 2. Config —— 所有可调参数集中在这里
+ *    调平衡性只需要改这个对象，不用动任何逻辑代码。
+ * ========================================================= */
+const Config = {
+  VERSION: '1.0.0',
+
+  /* ---------- 物理 ---------- */
+  PHYSICS: {
+    gravity: 9.8,                 // 重力加速度 (m/s²)
+    fixedTimeStep: 1 / 120,       // 物理固定步长 (s)
+    maxFrameDelta: 0.1,           // 单帧最大时间增量，防止卡顿后"瞬移"
+    airDrag: 0.0026,              // 空气阻力系数（与速度平方成正比）
+    slopeFactor: 5 / 7,           // 纯滚动时重力沿坡面分量的比例（实心球为 5/7）
+    bounceMinNormalSpeed: 1.2,    // 法向速度低于此值不再弹起，转为滚动
+    maxBounces: 5,                // 单次击球最多弹跳次数
+    stopSpeed: 0.14,              // 低于此速度开始计时停止
+    stopDelay: 0.22,              // 持续多久判定静止
+    maxShotTime: 16,              // 单次击球最长模拟时间（兜底，防止极端情况卡死）
+    treeRestitution: 0.3,         // 撞树干后的恢复系数
+    canopyDrag: 2.4,              // 树冠内的速度衰减率 (1/s)
+    canopyPush: 3.0,              // 树冠把球向外推的加速度
+    ballRadius: 0.25,             // 球半径（刻意放大，方便小屏看清）
+    holeRadius: 0.62,             // 洞杯半径
+    holeCaptureSpeed: 5.6,        // 进洞允许的最大速度
+    holeRimPull: 7.0              // 洞口对慢球的"吸入"加速度
+  },
+
+  /* ---------- 地面类型 ----------
+   * rollingDecel : 基础滚动减速度 (m/s²)
+   * rollingDrag  : 与速度成正比的附加减速度 (1/s)，让高速球更快停下
+   * restitution  : 落地弹跳的恢复系数
+   * landingKeep  : 落地瞬间保留的切向速度比例
+   * powerFactor  : 在该地面击球的力度折扣
+   */
+  SURFACES: {
+    green:   { label: '果岭', rollingDecel: 1.0,  rollingDrag: 0.22, restitution: 0.42, landingKeep: 0.60, powerFactor: 1.00 },
+    fairway: { label: '球道', rollingDecel: 3.0,  rollingDrag: 0.15, restitution: 0.38, landingKeep: 0.75, powerFactor: 1.00 },
+    rough:   { label: '长草', rollingDecel: 7.0,  rollingDrag: 0.40, restitution: 0.22, landingKeep: 0.40, powerFactor: 0.92 },
+    sand:    { label: '沙坑', rollingDecel: 16.0, rollingDrag: 0.80, restitution: 0.06, landingKeep: 0.15, powerFactor: 0.80 }
+  },
+
+  /* ---------- 球杆 ----------
+   * maxSpeed : 满力度时的出球速度 (m/s)
+   * loftDeg  : 起飞仰角（决定抛物线弧度）
+   * rollKeep : 落地后保留的切向速度比例（越小越"咬"住地面）
+   */
+  CLUBS: [
+    { id: 'driver', name: '木杆', code: '1W', maxSpeed: 30, loftDeg: 30, rollKeep: 0.45 },
+    { id: 'iron',   name: '铁杆', code: '7I', maxSpeed: 23, loftDeg: 50, rollKeep: 0.30 },
+    { id: 'putter', name: '推杆', code: 'PT', maxSpeed: 9.5, loftDeg: 0, rollKeep: 1.00 }
+  ],
+
+  /* ---------- 规则 ---------- */
+  RULES: {
+    penaltyStrokes: 1,            // 落水 / 出界罚杆
+    maxStrokesPerHole: 10,        // 单洞杆数上限（达到后直接结束本洞）
+    bestStorageKey: 'sunny-golf-3d.best.v1'
+  },
+
+  /* ---------- 触控与鼠标输入 ---------- */
+  INPUT: {
+    shotZoneRatio: 0.56,          // 屏幕底部这一比例的区域为"击球区"
+    maxPullRatio: 0.36,           // 满力度所需拖动长度 = 视口高度 × 该比例
+    maxPullMinPx: 140,
+    maxPullMaxPx: 320,
+    minPullRatio: 0.08,           // 拖动长度低于满力度的该比例视为取消
+    lookSensitivity: 0.0042,      // 转动视角：弧度 / 像素
+    pitchSensitivity: 0.003,      // 俯仰：弧度 / 像素
+    keyboardTurnSpeed: 1.3        // 键盘转向：弧度 / 秒
+  },
+
+  /* ---------- 相机 ---------- */
+  CAMERA: {
+    fovLandscape: 55,
+    fovPortrait: 70,
+    near: 1,
+    far: 2200,
+    followDistance: 8.2,          // 瞄准时相机到球的距离
+    followPitchDefault: 0.3,      // 瞄准时俯仰（弧度）
+    followPitchMin: 0.08,
+    followPitchMax: 1.05,
+    lookAhead: 6,                 // 瞄准时注视点在球前方多远
+    flyDistance: 13,              // 飞行跟随距离
+    flyHeight: 4.2,               // 飞行时相机离地基础高度
+    flyAltitudeRatio: 0.7,        // 相机随球升高的高度比例
+    rollDistance: 9.5,
+    rollHeight: 3.6,
+    holeOrbitDistance: 8.5,
+    holeOrbitHeight: 4.6,
+    menuOrbitDistance: 30,
+    menuOrbitHeight: 12,
+    topMinHeight: 42,             // 俯视视角的相机高度范围
+    topMaxHeight: 330,
+    topMargin: 1.35,              // 俯视时让球和洞同时入画的余量
+    positionLambda: 5,            // 位置平滑系数
+    lookLambda: 7,                // 注视点平滑系数
+    yawLambda: 3.5                // 朝向平滑系数
+  },
+
+  /* ---------- 渲染 ---------- */
+  RENDER: {
+    maxPixelRatio: 2,             // 限制高分屏像素比，保证手机帧率
+    fogNear: 190,
+    fogFar: 1250,
+    sunDirection: [0.55, 0.78, 0.3]   // 指向太阳的方向
+  },
+
+  /* ---------- 地形生成 ---------- */
+  TERRAIN: {
+    cellSize: 1.0,                // 地形网格边长 (m)
+    margin: 46,                   // 可打区域外再多生成多远的地形
+    edgeBlend: 16,                // 地形边缘下沉过渡带宽度
+    edgeY: -2.4,                  // 地形边缘 / 外围地面的高度
+    teeFlatRadius: 2.4,
+    teeBlend: 4,
+    greenBlend: 2.5,
+    sandDepth: 0.32,
+    waterDepth: 1.5,
+    waterLevel: -0.35,
+    waterFlatten: 1.7,            // 水池周围压平范围 = 半径 × 该系数
+    undulation: [                 // 基础起伏：[振幅, x 频率, z 频率, 相位]
+      [0.70, 0.045, 0.038, 0.0],
+      [0.26, 0.062, 0.085, 1.7]
+    ]
+  },
+
+  /* ---------- 场外森林带（出界区的树木） ---------- */
+  FOREST: {
+    inner: 3.5,                   // 距可打区域边界至少这么远
+    outer: 30,                    // 距可打区域边界至多这么远
+    spacing: 4.4                  // 平均间距
+  },
+
+  /* ---------- 瞄准预览 ---------- */
+  PREVIEW: {
+    sampleEvery: 3,               // 每隔几个物理步采样一个轨迹点
+    maxPoints: 720,
+    arcDots: 64,                  // 飞行弹道上的小球数量上限
+    rollDots: 56,                 // 落地后滚动路线上的小点数量上限
+    arcSpacing: 1.5,              // 弹道点间距 (m)
+    rollSpacing: 0.75,            // 滚动点间距 (m)
+    dirDots: 26,                  // 方向指示线上的小点数量
+    dirSpacing: 0.95,
+    showRollPath: true            // 是否预览落地后的滚动路线
+  },
+
+  /* ---------- 配色 ---------- */
+  COLORS: {
+    skyTop: 0x3f9df5,
+    skyHorizon: 0xcdeaff,
+    fog: 0xcdeaff,
+    fairway: 0x63c44b,
+    fairwayStripe: 0x58b944,
+    green: 0x8fe262,
+    greenStripe: 0x80d657,
+    rough: 0x3f9c40,
+    semiRough: 0x4aab42,
+    ob: 0x2d7c3a,
+    sand: 0xf3dfa2,
+    waterDeep: 0x2a86a8,
+    water: 0x35abe8,
+    tee: 0x7ad85a,
+    ball: 0xffffff,
+    flag: 0xff4b4b,
+    pine: 0x2f8f52,
+    roundTree: 0x55b64c,
+    trunk: 0x8a5a3c,
+    hill: 0x7fbfa5,
+    cloud: 0xffffff
+  },
+
+  /* ---------- 球洞数据 ----------
+   * 坐标系：发球台在原点附近，球洞沿 -Z 方向延伸，单位为米。
+   * path          : 球道中线折线；距中线 ≤ fairwayWidth 为球道，≤ roughWidth 为长草，再远即出界
+   * green         : 果岭（圆形），slopeX / slopeZ 为果岭坡度
+   * bunkers/waters: 沙坑 / 水池（圆形）
+   * trees         : 场内障碍树；场外森林带由 seed 自动生成
+   */
+  HOLES: [
+    {
+      name: '晨露湾', par: 3, seed: 101,
+      tee: { x: 0, z: 0 },
+      green: { x: 0, z: -50, r: 9.5, slopeX: 0.014, slopeZ: 0.018 },
+      hole: { x: 1.6, z: -53 },
+      path: [{ x: 0, z: 3 }, { x: 0, z: -50 }],
+      fairwayWidth: 13, roughWidth: 21,
+      bunkers: [{ x: 10.5, z: -41, r: 4.4 }, { x: -9.5, z: -55.5, r: 4 }],
+      waters: [{ x: -12.5, z: -27, r: 8.5 }],
+      trees: [
+        { x: 15.5, z: -18, s: 1.15, type: 'pine' },
+        { x: -17, z: -10, s: 1.0, type: 'round' },
+        { x: 16, z: -58, s: 1.2, type: 'round' },
+        { x: -15.5, z: -44, s: 1.05, type: 'pine' }
+      ]
+    },
+    {
+      name: '松风拐角', par: 4, seed: 202,
+      tee: { x: 0, z: 0 },
+      green: { x: 62, z: -132, r: 10, slopeX: -0.016, slopeZ: 0.012 },
+      hole: { x: 64.5, z: -134.5 },
+      path: [{ x: 0, z: 3 }, { x: 0, z: -88 }, { x: 62, z: -132 }],
+      fairwayWidth: 14, roughWidth: 23,
+      bunkers: [
+        { x: -11.5, z: -97, r: 5 },
+        { x: 14, z: -70, r: 4.2 },
+        { x: 46.8, z: -131, r: 4.6 },
+        { x: 70.7, z: -119.8, r: 4.4 }
+      ],
+      waters: [{ x: 21.5, z: -42, r: 10 }],
+      trees: [
+        { x: 17, z: -95, s: 1.2, type: 'pine' },
+        { x: 23, z: -88, s: 1.0, type: 'pine' },
+        { x: -17.5, z: -60, s: 1.1, type: 'round' },
+        { x: 34, z: -131, s: 1.15, type: 'round' },
+        { x: 58, z: -151, s: 1.25, type: 'pine' },
+        { x: -16, z: -24, s: 1.0, type: 'pine' }
+      ]
+    },
+    {
+      name: '镜湖长廊', par: 5, seed: 303,
+      tee: { x: 0, z: 0 },
+      green: { x: -34, z: -212, r: 11, slopeX: 0.018, slopeZ: -0.014 },
+      hole: { x: -36.5, z: -215 },
+      path: [{ x: 0, z: 3 }, { x: 6, z: -82 }, { x: -30, z: -150 }, { x: -34, z: -212 }],
+      fairwayWidth: 14, roughWidth: 24,
+      bunkers: [
+        { x: 23, z: -64, r: 5 },
+        { x: -17.5, z: -166, r: 5 },
+        { x: -19, z: -203, r: 4.6 },
+        { x: -49, z: -224, r: 4.4 }
+      ],
+      waters: [{ x: -27, z: -108, r: 10.5 }, { x: -56, z: -198, r: 9 }],
+      trees: [
+        { x: -13.5, z: -40, s: 1.1, type: 'pine' },
+        { x: 24, z: -92, s: 1.2, type: 'round' },
+        { x: -46, z: -152, s: 1.15, type: 'pine' },
+        { x: -16, z: -188, s: 1.1, type: 'round' },
+        { x: -50, z: -225, s: 1.25, type: 'pine' },
+        { x: 18, z: -30, s: 1.0, type: 'round' }
+      ]
+    }
+  ],
+
+  /* ---------- 成绩名称 ---------- */
+  SCORE_TITLES: {
+    '-3': '信天翁！', '-2': '老鹰球！', '-1': '小鸟球！', '0': '标准杆',
+    '1': '柏忌', '2': '双柏忌', '3': '三柏忌'
+  },
+  SCORE_TAGS: {
+    '-3': '信天翁', '-2': '老鹰', '-1': '小鸟', '0': '标准杆',
+    '1': '柏忌', '2': '双柏忌', '3': '三柏忌'
+  }
+};
+
+/* =========================================================
+ * 3. GameState —— 有限状态机
+ *    所有流程切换都必须经过 go()，非法迁移会被拒绝并告警，
+ *    避免"球还在飞 UI 已经切洞"之类的状态错乱。
+ *
+ *    主流程：
+ *    menu → aiming → charging → ballFlying ⇄ ballRolling
+ *          → holed → holeSummary → nextHole → aiming … → gameOver
+ *          （落水 / 出界会进入 penalty，再回到 aiming）
+ * ========================================================= */
+const GameState = (() => {
+  const S = {
+    BOOT: 'boot',
+    MENU: 'menu',
+    AIMING: 'aiming',
+    CHARGING: 'charging',
+    BALL_FLYING: 'ballFlying',
+    BALL_ROLLING: 'ballRolling',
+    PENALTY: 'penalty',
+    HOLED: 'holed',
+    HOLE_SUMMARY: 'holeSummary',
+    NEXT_HOLE: 'nextHole',
+    GAME_OVER: 'gameOver'
+  };
+
+  /** 允许的状态迁移表 */
+  const TRANSITIONS = {
+    boot:         ['menu'],
+    menu:         ['aiming'],
+    aiming:       ['charging'],
+    charging:     ['aiming', 'ballFlying', 'ballRolling'],
+    ballFlying:   ['ballRolling', 'holed', 'penalty', 'aiming', 'holeSummary'],
+    ballRolling:  ['ballFlying', 'holed', 'penalty', 'aiming', 'holeSummary'],
+    penalty:      ['aiming', 'holeSummary'],
+    holed:        ['holeSummary'],
+    holeSummary:  ['nextHole'],
+    nextHole:     ['aiming', 'gameOver'],
+    gameOver:     ['aiming']
+  };
+
+  let current = S.BOOT;
+  const listeners = [];
+
+  function can(next) {
+    return (TRANSITIONS[current] || []).indexOf(next) !== -1;
+  }
+
+  /** 迁移到下一状态；非法迁移返回 false */
+  function go(next, payload) {
+    if (next === current) return false;
+    if (!can(next)) {
+      console.warn('[GameState] 非法状态迁移：' + current + ' → ' + next);
+      return false;
+    }
+    const prev = current;
+    current = next;
+    for (let i = 0; i < listeners.length; i++) {
+      listeners[i](next, prev, payload || {});
+    }
+    return true;
+  }
+
+  /** 强制切换（仅用于"重新开始"这类需要跳出当前流程的操作） */
+  function force(next) {
+    const prev = current;
+    current = next;
+    for (let i = 0; i < listeners.length; i++) {
+      listeners[i](next, prev, { forced: true });
+    }
+  }
+
+  return {
+    S: S,
+    TRANSITIONS: TRANSITIONS,
+    get current() { return current; },
+    is(state) { return current === state; },
+    isAny() {
+      for (let i = 0; i < arguments.length; i++) if (current === arguments[i]) return true;
+      return false;
+    },
+    can: can,
+    go: go,
+    force: force,
+    /** 注册状态变化回调：(next, prev, payload) => void */
+    onChange(fn) { listeners.push(fn); }
+  };
+})();
+/* =========================================================
+ * 4. CourseBuilder —— 球场生成
+ *    输入：Config.HOLES[i]；输出：一个 course 对象，包含
+ *      · 查询函数：heightAt / surfaceAt / gradientAt / distToPath
+ *      · 障碍数据：trees（供物理碰撞）
+ *      · group（该洞的全部 three.js 物体）、update()、dispose()
+ *    地形是解析高度函数：物理与渲染共用同一个 heightAt，保证"看到的"和"算出来的"一致。
+ * ========================================================= */
+const CourseBuilder = (() => {
+  const T = Config.TERRAIN;
+  const shared = { ready: false };
+
+  /* ---------- 程序化贴图（Canvas 生成，不依赖外部图片） ---------- */
+
+  /** 近白色的草地细节纹理：与顶点色相乘，给近景一点颗粒感 */
+  function makeGrassTexture() {
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#f3f3f3';
+    ctx.fillRect(0, 0, size, size);
+    const rng = Utils.createRng(7);
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 1000; i++) {
+      const x = rng() * size, y = rng() * size;
+      ctx.strokeStyle = rng() < 0.5 ? 'rgba(255,255,255,0.6)' : 'rgba(30,70,40,0.10)';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (rng() - 0.5) * 3, y - 2 - rng() * 4);
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /** 柔和的圆形阴影（径向渐变） */
+  function makeBlobTexture() {
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const g = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.55, 'rgba(255,255,255,0.55)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /** 水面波纹：底色 + 明暗弧线，可平铺滚动 */
+  function makeRippleTexture() {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const base = new THREE.Color(Config.COLORS.water);
+    ctx.fillStyle = '#' + base.getHexString();
+    ctx.fillRect(0, 0, size, size);
+    const rng = Utils.createRng(21);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 70; i++) {
+      const x = rng() * size, y = rng() * size, len = 10 + rng() * 28;
+      const light = i % 3 !== 0;
+      ctx.strokeStyle = light
+        ? 'rgba(255,255,255,' + (0.10 + rng() * 0.22).toFixed(2) + ')'
+        : 'rgba(10,80,140,' + (0.08 + rng() * 0.12).toFixed(2) + ')';
+      ctx.lineWidth = 1 + rng() * 1.8;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(x + len / 2, y - 3 - rng() * 5, x + len, y);
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  function ensureShared() {
+    if (shared.ready) return;
+    shared.ready = true;
+    shared.grassTex = makeGrassTexture();
+    shared.blobTex = makeBlobTexture();
+    shared.rippleTex = makeRippleTexture();
+    shared.terrainMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: shared.grassTex });
+    shared.waterMat = new THREE.MeshPhongMaterial({
+      map: shared.rippleTex, transparent: true, opacity: 0.88, shininess: 90, specular: 0xa8d8ff
+    });
+    shared.shadowMat = createShadowMaterial();
+  }
+
+  /** 贴地的柔和阴影材质（树影、球影共用贴图） */
+  function createShadowMaterial() {
+    ensureShared();
+    return new THREE.MeshBasicMaterial({
+      map: shared.blobTex, color: 0x0b3a22, transparent: true, opacity: 0.42, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+    });
+  }
+
+  /* =========================================================
+   * 球场数据模型（纯计算，不涉及 three.js）
+   * ========================================================= */
+  function createModel(def, index) {
+    const rng = Utils.createRng(def.seed);
+    const path = def.path;
+    const green = def.green;
+    const bunkers = def.bunkers || [];
+    const waters = def.waters || [];
+    const waterLevel = T.waterLevel;
+
+    // 起伏相位由种子决定：同一洞每次生成都一样
+    const phases = [rng() * 6.283, rng() * 6.283];
+
+    function undulation(x, z) {
+      let h = 0;
+      for (let i = 0; i < T.undulation.length; i++) {
+        const u = T.undulation[i];
+        const phase = phases[i % phases.length];
+        h += u[0] * Math.sin(x * u[1] + phase) * Math.cos(z * u[2] + phase * 0.7);
+      }
+      return h;
+    }
+
+    const teeH = undulation(def.tee.x, def.tee.z);
+    const greenH = undulation(green.x, green.z);
+
+    // 地形包围盒：可打区域 + 外围缓冲
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < path.length; i++) {
+      minX = Math.min(minX, path[i].x); maxX = Math.max(maxX, path[i].x);
+      minZ = Math.min(minZ, path[i].z); maxZ = Math.max(maxZ, path[i].z);
+    }
+    const margin = def.roughWidth + T.margin;
+    const bounds = { minX: minX - margin, maxX: maxX + margin, minZ: minZ - margin, maxZ: maxZ + margin };
+
+    /** 到球道中线折线的距离：决定球道 / 长草 / 出界 */
+    function distToPath(x, z) {
+      let best = Infinity;
+      for (let i = 0; i < path.length - 1; i++) {
+        const a = path[i], b = path[i + 1];
+        const d = Utils.distToSegment(x, z, a.x, a.z, b.x, b.z);
+        if (d < best) best = d;
+      }
+      return best;
+    }
+
+    /** 地面高度 */
+    function heightAt(x, z) {
+      let h = undulation(x, z);
+
+      // 发球台压平
+      const dTee = Math.hypot(x - def.tee.x, z - def.tee.z);
+      if (dTee < T.teeFlatRadius + T.teeBlend) {
+        h = Utils.lerp(teeH, h, Utils.smoothstep(T.teeFlatRadius, T.teeFlatRadius + T.teeBlend, dTee));
+      }
+
+      // 果岭压平，并叠加一个可控的坡度（推杆时的"线路"就来自这里）
+      const dGreen = Math.hypot(x - green.x, z - green.z);
+      if (dGreen < green.r + T.greenBlend) {
+        const mask = 1 - Utils.smoothstep(green.r - 0.5, green.r + T.greenBlend, dGreen);
+        const tilt = (x - green.x) * green.slopeX + (z - green.z) * green.slopeZ;
+        h = Utils.lerp(h, greenH + tilt, mask);
+      }
+
+      // 沙坑下凹
+      for (let i = 0; i < bunkers.length; i++) {
+        const b = bunkers[i];
+        const d = Math.hypot(x - b.x, z - b.z);
+        if (d < b.r) h -= T.sandDepth * (1 - Utils.smoothstep(b.r * 0.45, b.r, d));
+      }
+
+      // 水池：周围压平到 0，池底深挖
+      for (let i = 0; i < waters.length; i++) {
+        const w = waters[i];
+        const d = Math.hypot(x - w.x, z - w.z);
+        if (d < w.r * T.waterFlatten) {
+          const flat = 1 - Utils.smoothstep(w.r * 0.95, w.r * T.waterFlatten, d);
+          h = Utils.lerp(h, 0, flat);
+          if (d < w.r) h -= T.waterDepth * (1 - Utils.smoothstep(w.r * 0.5, w.r, d));
+        }
+      }
+
+      // 地形边缘下沉，与外围大地面衔接
+      const edge = Math.min(x - bounds.minX, bounds.maxX - x, z - bounds.minZ, bounds.maxZ - z);
+      if (edge < T.edgeBlend) h = Utils.lerp(T.edgeY, h, Utils.smoothstep(0, T.edgeBlend, edge));
+
+      return h;
+    }
+
+    /** 地面类型：'ob' | 'green' | 'sand' | 'water' | 'fairway' | 'rough' */
+    function surfaceAt(x, z) {
+      const d = distToPath(x, z);
+      if (d > def.roughWidth) return 'ob';
+      if (Math.hypot(x - green.x, z - green.z) <= green.r) return 'green';
+      for (let i = 0; i < bunkers.length; i++) {
+        const b = bunkers[i];
+        if (Math.hypot(x - b.x, z - b.z) <= b.r) return 'sand';
+      }
+      if (waters.length && heightAt(x, z) < waterLevel) return 'water';
+      if (d <= def.fairwayWidth) return 'fairway';
+      return 'rough';
+    }
+
+    // 坡度（有限差分）。返回的对象是复用的，调用方需立即读取。
+    const grad = { x: 0, z: 0 };
+    function gradientAt(x, z) {
+      const e = 0.25;
+      grad.x = (heightAt(x + e, z) - heightAt(x - e, z)) / (2 * e);
+      grad.z = (heightAt(x, z + e) - heightAt(x, z - e)) / (2 * e);
+      return grad;
+    }
+
+    /* ---------- 树木：场内障碍树 + 场外森林带 ---------- */
+    const trees = [];
+    function addTree(x, z, s, type) {
+      const pine = type === 'pine';
+      trees.push({
+        x: x, z: z, s: s, type: type,
+        trunkR: (pine ? 0.26 : 0.30) * s,     // 树干半径（碰撞用）
+        trunkH: (pine ? 1.7 : 2.3) * s,       // 树干高度
+        canopyY: (pine ? 4.3 : 4.1) * s,      // 树冠球心高度
+        canopyR: (pine ? 1.75 : 2.2) * s,     // 树冠球半径
+        tint: rng()                           // 颜色 / 朝向的随机量
+      });
+    }
+    for (let i = 0; i < (def.trees || []).length; i++) {
+      const t = def.trees[i];
+      addTree(t.x, t.z, t.s || 1, t.type || 'round');
+    }
+
+    let perimeter = Math.PI * 2 * def.roughWidth;
+    for (let i = 0; i < path.length - 1; i++) {
+      perimeter += 2 * Math.hypot(path[i + 1].x - path[i].x, path[i + 1].z - path[i].z);
+    }
+    const forestTarget = Math.round(perimeter / Config.FOREST.spacing);
+    let tries = 0, placed = 0;
+    while (placed < forestTarget && tries < forestTarget * 40) {
+      tries++;
+      const x = Utils.lerp(bounds.minX + 6, bounds.maxX - 6, rng());
+      const z = Utils.lerp(bounds.minZ + 6, bounds.maxZ - 6, rng());
+      const d = distToPath(x, z);
+      if (d < def.roughWidth + Config.FOREST.inner || d > def.roughWidth + Config.FOREST.outer) continue;
+      let crowded = false;
+      for (let i = 0; i < trees.length; i++) {
+        if (Math.hypot(trees[i].x - x, trees[i].z - z) < 3.4) { crowded = true; break; }
+      }
+      if (crowded) continue;
+      addTree(x, z, 0.85 + rng() * 0.65, rng() < 0.6 ? 'pine' : 'round');
+      placed++;
+    }
+
+    const hole = { x: def.hole.x, z: def.hole.z, y: heightAt(def.hole.x, def.hole.z) };
+
+    return {
+      def: def, index: index, bounds: bounds, waterLevel: waterLevel, trees: trees, green: green,
+      tee: { x: def.tee.x, z: def.tee.z, y: teeH },
+      hole: hole,
+      heightAt: heightAt, surfaceAt: surfaceAt, gradientAt: gradientAt, distToPath: distToPath,
+      group: null, flag: null, update: null, dispose: null, setFlagVisible: null
+    };
+  }
+
+  /* =========================================================
+   * 网格构建
+   * ========================================================= */
+
+  /** 地形：规则网格 + 顶点色（球道 / 果岭带割草条纹，长草 / 出界区更深） */
+  function buildTerrain(course, group, own) {
+    const b = course.bounds, cell = T.cellSize, C = Config.COLORS, def = course.def;
+    const nx = Math.ceil((b.maxX - b.minX) / cell) + 1;
+    const nz = Math.ceil((b.maxZ - b.minZ) / cell) + 1;
+    const count = nx * nz;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const uvs = new Float32Array(count * 2);
+
+    const palette = {};
+    ['fairway', 'fairwayStripe', 'green', 'greenStripe', 'rough', 'semiRough', 'ob', 'sand', 'waterDeep']
+      .forEach(function (key) { palette[key] = new THREE.Color(C[key]); });
+
+    let p = 0, c = 0, u = 0;
+    for (let j = 0; j < nz; j++) {
+      const z = b.minZ + j * cell;
+      for (let i = 0; i < nx; i++) {
+        const x = b.minX + i * cell;
+        positions[p] = x; positions[p + 1] = course.heightAt(x, z); positions[p + 2] = z;
+        p += 3;
+
+        const surf = course.surfaceAt(x, z);
+        let base;
+        if (surf === 'green') {
+          base = (Math.floor((x + z) / 2.4) & 1) ? palette.green : palette.greenStripe;
+        } else if (surf === 'fairway') {
+          base = (Math.floor(z / 4.5) & 1) ? palette.fairway : palette.fairwayStripe;
+        } else if (surf === 'sand') {
+          base = palette.sand;
+        } else if (surf === 'water') {
+          base = palette.waterDeep;
+        } else if (surf === 'ob') {
+          base = palette.ob;
+        } else {
+          base = course.distToPath(x, z) < def.fairwayWidth + 5 ? palette.semiRough : palette.rough;
+        }
+        const k = 0.955 + Utils.hash2(x, z) * 0.09;      // 细微明暗变化
+        colors[c] = base.r * k; colors[c + 1] = base.g * k; colors[c + 2] = base.b * k;
+        c += 3;
+
+        uvs[u] = x / 6.5; uvs[u + 1] = z / 6.5;
+        u += 2;
+      }
+    }
+
+    // 两个三角形组成一个格子，顶点顺序保证法线朝上
+    const indices = new Uint32Array((nx - 1) * (nz - 1) * 6);
+    let q = 0;
+    for (let j = 0; j < nz - 1; j++) {
+      for (let i = 0; i < nx - 1; i++) {
+        const a = j * nx + i, bb = a + 1, cc = a + nx, d = cc + 1;
+        indices[q++] = a; indices[q++] = cc; indices[q++] = bb;
+        indices[q++] = bb; indices[q++] = cc; indices[q++] = d;
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    geo.computeVertexNormals();
+
+    const mesh = new THREE.Mesh(geo, shared.terrainMat);
+    mesh.name = 'terrain';
+    mesh.matrixAutoUpdate = false;
+    group.add(mesh);
+    own.geo.push(geo);
+  }
+
+  /** 水面：半透明圆盘，岸线由地形与水面的交线自然形成 */
+  function buildWater(course, group, own) {
+    const waters = course.def.waters || [];
+    for (let i = 0; i < waters.length; i++) {
+      const w = waters[i];
+      const geo = new THREE.CircleGeometry(w.r, 56);
+      geo.rotateX(-Math.PI / 2);
+      const uv = geo.attributes.uv, pos = geo.attributes.position;
+      for (let k = 0; k < uv.count; k++) {
+        uv.setXY(k, (pos.getX(k) + w.x) / 9, (pos.getZ(k) + w.z) / 9);   // 按世界尺寸平铺波纹
+      }
+      const mesh = new THREE.Mesh(geo, shared.waterMat);
+      mesh.position.set(w.x, course.waterLevel, w.z);
+      mesh.renderOrder = 1;
+      group.add(mesh);
+      own.geo.push(geo);
+    }
+  }
+
+  /** 发球台：浅色草垫 + 两个发球标记 */
+  function buildTee(course, group, own) {
+    const t = course.tee;
+    const padGeo = new THREE.BoxGeometry(3.6, 0.1, 3.6);
+    const padMat = new THREE.MeshLambertMaterial({ color: Config.COLORS.tee });
+    const pad = new THREE.Mesh(padGeo, padMat);
+    pad.position.set(t.x, t.y - 0.01, t.z);
+    group.add(pad);
+
+    const markerGeo = new THREE.SphereGeometry(0.17, 12, 8);
+    const redMat = new THREE.MeshLambertMaterial({ color: 0xff5a4a });
+    const whiteMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    [-1.25, 1.25].forEach(function (dx, i) {
+      const marker = new THREE.Mesh(markerGeo, i === 0 ? redMat : whiteMat);
+      marker.position.set(t.x + dx, t.y + 0.2, t.z);
+      group.add(marker);
+    });
+    own.geo.push(padGeo, markerGeo);
+    own.mat.push(padMat, redMat, whiteMat);
+  }
+
+  /** 洞杯（深色圆片 + 白色洞口环）与旗杆（带飘动动画的旗面） */
+  function buildCupAndFlag(course, group, own) {
+    const h = course.hole;
+    const R = Config.PHYSICS.holeRadius;
+
+    const cupGeo = new THREE.CircleGeometry(R, 40);
+    cupGeo.rotateX(-Math.PI / 2);
+    const cupMat = new THREE.MeshBasicMaterial({
+      color: 0x0d1f18, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+    });
+    const cup = new THREE.Mesh(cupGeo, cupMat);
+    cup.position.set(h.x, h.y + 0.015, h.z);
+
+    const rimGeo = new THREE.RingGeometry(R, R + 0.07, 40);
+    rimGeo.rotateX(-Math.PI / 2);
+    const rimMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3
+    });
+    const rim = new THREE.Mesh(rimGeo, rimMat);
+    rim.position.set(h.x, h.y + 0.02, h.z);
+    group.add(cup, rim);
+
+    const flag = new THREE.Group();
+    const poleGeo = new THREE.CylinderGeometry(0.04, 0.04, 3.6, 8);
+    const poleMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const pole = new THREE.Mesh(poleGeo, poleMat);
+    pole.position.y = 1.6;
+    const knobGeo = new THREE.SphereGeometry(0.09, 10, 8);
+    const knob = new THREE.Mesh(knobGeo, poleMat);
+    knob.position.y = 3.42;
+
+    const clothGeo = new THREE.PlaneGeometry(1.3, 0.82, 8, 2);
+    clothGeo.translate(0.65, 0, 0);                       // 让旗杆一侧成为原点
+    const clothMat = new THREE.MeshLambertMaterial({ color: Config.COLORS.flag, side: THREE.DoubleSide });
+    const cloth = new THREE.Mesh(clothGeo, clothMat);
+    cloth.position.set(0.04, 2.95, 0);
+
+    flag.add(pole, knob, cloth);
+    flag.position.set(h.x, h.y, h.z);
+    group.add(flag);
+
+    const clothBase = clothGeo.attributes.position.array.slice();
+    course.flag = flag;
+    course.setFlagVisible = function (visible) { flag.visible = visible; };
+    course.update = function (dt, time) {
+      const pos = clothGeo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = clothBase[i * 3];
+        const w = x / 1.3;                               // 0（旗杆侧）→ 1（旗尾）
+        pos.setZ(i, Math.sin(time * 5.2 - x * 4.2) * 0.09 * w + Math.sin(time * 2.3 - x * 2.1) * 0.05 * w);
+        pos.setY(i, clothBase[i * 3 + 1] - w * w * 0.12);
+      }
+      pos.needsUpdate = true;
+      clothGeo.computeVertexNormals();
+      // 水面波纹缓慢流动
+      shared.rippleTex.offset.set(time * 0.012, time * 0.02);
+    };
+
+    own.geo.push(cupGeo, rimGeo, poleGeo, knobGeo, clothGeo);
+    own.mat.push(cupMat, rimMat, poleMat, clothMat);
+  }
+
+  /** 树木：全部用 InstancedMesh，每种树只占 1 次绘制调用 */
+  function buildTrees(course, group, own) {
+    const trees = course.trees;
+    if (!trees.length) return;
+    const C = Config.COLORS;
+
+    const trunkGeo = new THREE.CylinderGeometry(0.75, 1, 1, 6);
+    trunkGeo.translate(0, 0.5, 0);
+    const coneGeo = new THREE.ConeGeometry(1, 1, 7);
+    coneGeo.translate(0, 0.5, 0);
+    const blobGeo = new THREE.IcosahedronGeometry(1, 1);
+    const trunkMat = new THREE.MeshLambertMaterial({ color: C.trunk, flatShading: true });
+    const leafMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
+
+    let pines = 0, rounds = 0;
+    for (let i = 0; i < trees.length; i++) {
+      if (trees[i].type === 'pine') pines++; else rounds++;
+    }
+
+    const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, trees.length);
+    const coneMesh = new THREE.InstancedMesh(coneGeo, leafMat, Math.max(1, pines * 3));
+    const blobMesh = new THREE.InstancedMesh(blobGeo, leafMat, Math.max(1, rounds * 2));
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    const pineBase = new THREE.Color(C.pine);
+    const roundBase = new THREE.Color(C.roundTree);
+    const PINE_LAYERS = [[1.9, 2.8, 1.5], [1.5, 2.5, 2.9], [1.05, 2.2, 4.2]];   // [半径, 高度, 底部高度]
+
+    let ti = 0, ci = 0, bi = 0;
+    for (let i = 0; i < trees.length; i++) {
+      const t = trees[i];
+      const s = t.s;
+      const y0 = course.heightAt(t.x, t.z) - 0.15;
+
+      dummy.position.set(t.x, y0, t.z);
+      dummy.rotation.set(0, t.tint * 6.283, 0);
+      dummy.scale.set(t.trunkR, t.trunkH + 0.15, t.trunkR);
+      dummy.updateMatrix();
+      trunkMesh.setMatrixAt(ti++, dummy.matrix);
+
+      if (t.type === 'pine') {
+        for (let k = 0; k < 3; k++) {
+          const layer = PINE_LAYERS[k];
+          dummy.position.set(t.x, y0 + layer[2] * s, t.z);
+          dummy.rotation.set(0, t.tint * 6.283 + k * 0.7, 0);
+          dummy.scale.set(layer[0] * s, layer[1] * s, layer[0] * s);
+          dummy.updateMatrix();
+          coneMesh.setMatrixAt(ci, dummy.matrix);
+          color.copy(pineBase).offsetHSL((t.tint - 0.5) * 0.04, 0, (t.tint - 0.5) * 0.08 + k * 0.035);
+          coneMesh.setColorAt(ci++, color);
+        }
+      } else {
+        dummy.position.set(t.x, y0 + 4.0 * s, t.z);
+        dummy.rotation.set(t.tint * 3, t.tint * 6.283, 0);
+        dummy.scale.set(2.15 * s, 1.95 * s, 2.15 * s);
+        dummy.updateMatrix();
+        blobMesh.setMatrixAt(bi, dummy.matrix);
+        color.copy(roundBase).offsetHSL((t.tint - 0.5) * 0.05, 0, (t.tint - 0.5) * 0.08);
+        blobMesh.setColorAt(bi++, color);
+
+        dummy.position.set(t.x + (t.tint - 0.5) * 1.6 * s, y0 + 5.3 * s, t.z + (0.5 - t.tint) * 1.4 * s);
+        dummy.scale.setScalar(1.35 * s);
+        dummy.updateMatrix();
+        blobMesh.setMatrixAt(bi, dummy.matrix);
+        color.copy(roundBase).offsetHSL((t.tint - 0.5) * 0.05, 0, (t.tint - 0.5) * 0.08 + 0.05);
+        blobMesh.setColorAt(bi++, color);
+      }
+    }
+    coneMesh.count = ci;
+    blobMesh.count = bi;
+
+    [trunkMesh, coneMesh, blobMesh].forEach(function (mesh) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.frustumCulled = false;
+      group.add(mesh);
+    });
+    own.geo.push(trunkGeo, coneGeo, blobGeo);
+    own.mat.push(trunkMat, leafMat);
+    own.inst.push(trunkMesh, coneMesh, blobMesh);
+  }
+
+  /** 树影：沿背光方向拉长的柔和圆片，贴合地形坡度 */
+  function buildTreeShadows(course, group, own) {
+    const trees = course.trees;
+    if (!trees.length) return;
+    const geo = new THREE.CircleGeometry(1, 18);
+    geo.rotateX(-Math.PI / 2);
+    const mesh = new THREE.InstancedMesh(geo, shared.shadowMat, trees.length);
+    const dummy = new THREE.Object3D();
+    const up = new THREE.Vector3(0, 1, 0);
+    const normal = new THREE.Vector3();
+    const qTilt = new THREE.Quaternion(), qYaw = new THREE.Quaternion();
+
+    const sun = Config.RENDER.sunDirection;
+    const k = 4.2 / sun[1];                                  // 树冠高度 / tan(太阳高度角)
+    const offX = -sun[0] * k, offZ = -sun[2] * k;
+    const yaw = Math.atan2(-offZ, offX);
+
+    for (let i = 0; i < trees.length; i++) {
+      const t = trees[i];
+      const s = t.s;
+      const x = t.x + offX * s, z = t.z + offZ * s;
+      const g = course.gradientAt(x, z);
+      normal.set(-g.x, 1, -g.z).normalize();
+      qTilt.setFromUnitVectors(up, normal);
+      qYaw.setFromAxisAngle(up, yaw);
+      dummy.position.set(x, course.heightAt(x, z) + 0.04, z);
+      dummy.quaternion.copy(qTilt).multiply(qYaw);
+      dummy.scale.set(t.canopyR * 1.55, 1, t.canopyR * 1.15);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 2;
+    group.add(mesh);
+    own.geo.push(geo);
+    own.inst.push(mesh);
+  }
+
+  /** 出界桩：沿可打区域边界排列的白色小木桩 */
+  function buildStakes(course, group, own) {
+    const def = course.def, path = def.path;
+    const off = def.roughWidth - 0.7;
+    const step = 9;
+    const points = [];
+
+    for (let i = 0; i < path.length - 1; i++) {
+      const a = path[i], b = path[i + 1];
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      const ux = (b.x - a.x) / len, uz = (b.z - a.z) / len;
+      const nx = -uz, nz = ux;
+      const count = Math.max(1, Math.round(len / step));
+      for (let k = 0; k <= count; k++) {
+        const t = k / count;
+        const cx = a.x + (b.x - a.x) * t, cz = a.z + (b.z - a.z) * t;
+        points.push(cx + nx * off, cz + nz * off, cx - nx * off, cz - nz * off);
+      }
+      // 两端的半圆
+      const arc = Math.round(Math.PI * off / step);
+      for (let k = 1; k < arc; k++) {
+        const ang = (k / arc) * Math.PI;
+        const c = Math.cos(ang) * off, s = Math.sin(ang) * off;
+        if (i === 0) points.push(a.x + nx * c - ux * s, a.z + nz * c - uz * s);
+        if (i === path.length - 2) points.push(b.x + nx * c + ux * s, b.z + nz * c + uz * s);
+      }
+    }
+
+    const geo = new THREE.CylinderGeometry(0.08, 0.08, 1.0, 6);
+    geo.translate(0, 0.5, 0);
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const mesh = new THREE.InstancedMesh(geo, mat, points.length / 2);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < points.length; i += 2) {
+      dummy.position.set(points[i], course.heightAt(points[i], points[i + 1]) - 0.05, points[i + 1]);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i / 2, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    own.geo.push(geo);
+    own.mat.push(mat);
+    own.inst.push(mesh);
+  }
+
+  /* =========================================================
+   * 对外接口
+   * ========================================================= */
+  function build(def, index) {
+    ensureShared();
+    const course = createModel(def, index);
+    const group = new THREE.Group();
+    group.name = 'course-' + index;
+    const own = { geo: [], mat: [], inst: [] };
+
+    buildTerrain(course, group, own);
+    buildWater(course, group, own);
+    buildTee(course, group, own);
+    buildCupAndFlag(course, group, own);
+    buildTrees(course, group, own);
+    buildTreeShadows(course, group, own);
+    buildStakes(course, group, own);
+
+    course.group = group;
+    course.dispose = function () {
+      for (let i = 0; i < own.geo.length; i++) own.geo[i].dispose();
+      for (let i = 0; i < own.mat.length; i++) own.mat[i].dispose();
+      for (let i = 0; i < own.inst.length; i++) own.inst[i].dispose();
+      own.geo.length = own.mat.length = own.inst.length = 0;
+    };
+    return course;
+  }
+
+  return { build: build, createShadowMaterial: createShadowMaterial };
+})();
+
+/* =========================================================
+ * 5. SceneManager —— 场景 / 渲染器 / 相机 / 天空与远景
+ *    只负责"画"，不含任何玩法逻辑。
+ * ========================================================= */
+const SceneManager = (() => {
+  let renderer = null, scene = null, camera = null;
+  let sky = null, cloudGroup = null, hillGroup = null;
+  let ballMesh = null, ballShadow = null;
+  let course = null;
+  let sunDir = null, center = null;     // 延迟到 init() 中创建（那时 THREE 才加载完成）
+  const clouds = [];
+
+  function init(canvas) {
+    sunDir = new THREE.Vector3();
+    center = new THREE.Vector3();
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, powerPreference: 'high-performance' });
+    } catch (err) {
+      throw new Error('无法创建 WebGL 画面：当前浏览器或设备可能不支持 WebGL。');
+    }
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(Config.COLORS.fog, Config.RENDER.fogNear, Config.RENDER.fogFar);
+
+    camera = new THREE.PerspectiveCamera(Config.CAMERA.fovPortrait, 1, Config.CAMERA.near, Config.CAMERA.far);
+
+    sunDir.fromArray(Config.RENDER.sunDirection).normalize();
+
+    // 半球光提供柔和的环境光（天空偏蓝、地面反光偏绿），平行光充当太阳
+    const hemi = new THREE.HemisphereLight(0xeaf7ff, 0x8fc873, 1.9);
+    const sun = new THREE.DirectionalLight(0xfff2d2, 1.6);
+    sun.position.copy(sunDir).multiplyScalar(100);
+    scene.add(hemi, sun);
+
+    buildSky();
+    buildGround();
+    buildClouds();
+    buildHills();
+    buildBall();
+    resize();
+  }
+
+  /** 渐变天空球：顶点朝上的方向颜色更深，地平线与雾同色 */
+  function buildSky() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 4; canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    const top = '#' + new THREE.Color(Config.COLORS.skyTop).getHexString();
+    const horizon = '#' + new THREE.Color(Config.COLORS.skyHorizon).getHexString();
+    const g = ctx.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, top);
+    g.addColorStop(0.36, top);
+    g.addColorStop(0.5, horizon);
+    g.addColorStop(1, horizon);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 4, 256);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+
+    const geo = new THREE.SphereGeometry(2000, 24, 16);
+    const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false });
+    sky = new THREE.Mesh(geo, mat);
+    sky.renderOrder = -10;
+    sky.frustumCulled = false;
+    scene.add(sky);
+  }
+
+  /** 地形之外的大地面：配合雾效，让远处自然融入地平线 */
+  function buildGround() {
+    const geo = new THREE.CircleGeometry(2600, 48);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshLambertMaterial({ color: Config.COLORS.ob });
+    const ground = new THREE.Mesh(geo, mat);
+    ground.position.y = Config.TERRAIN.edgeY;
+    scene.add(ground);
+  }
+
+  /** 云朵：几个压扁的球体组成一朵，绕场地中心缓慢漂移 */
+  function buildClouds() {
+    cloudGroup = new THREE.Group();
+    scene.add(cloudGroup);
+    const geo = new THREE.SphereGeometry(1, 10, 8);
+    const mat = new THREE.MeshLambertMaterial({
+      color: Config.COLORS.cloud, emissive: 0xcfe4f7, emissiveIntensity: 0.45, fog: false
+    });
+    const rng = Utils.createRng(99);
+    for (let i = 0; i < 11; i++) {
+      const cloud = new THREE.Group();
+      const puffs = 4 + Math.floor(rng() * 3);
+      for (let k = 0; k < puffs; k++) {
+        const puff = new THREE.Mesh(geo, mat);
+        const s = 6 + rng() * 6;
+        puff.position.set((k - (puffs - 1) / 2) * 9 + (rng() - 0.5) * 4, (rng() - 0.5) * 3, (rng() - 0.5) * 7);
+        puff.scale.set(s * 1.25, s * 0.72, s);
+        cloud.add(puff);
+      }
+      cloud.scale.setScalar(0.8 + rng() * 1.1);
+      cloud.userData = {
+        angle: rng() * Math.PI * 2, radius: 220 + rng() * 520, height: 85 + rng() * 70, speed: 1.4 + rng() * 1.6
+      };
+      clouds.push(cloud);
+      cloudGroup.add(cloud);
+    }
+  }
+
+  /** 远山：围在场地外围的一圈压扁球体，被雾染成淡蓝绿色 */
+  function buildHills() {
+    hillGroup = new THREE.Group();
+    scene.add(hillGroup);
+    const geo = new THREE.SphereGeometry(1, 14, 8);
+    const mat = new THREE.MeshLambertMaterial({ color: Config.COLORS.hill });
+    const rng = Utils.createRng(5);
+    for (let i = 0; i < 18; i++) {
+      const hill = new THREE.Mesh(geo, mat);
+      hill.userData = { angle: (i / 18) * Math.PI * 2 + rng() * 0.2, radius: 820 + rng() * 260 };
+      hill.scale.set(150 + rng() * 130, 38 + rng() * 55, 150 + rng() * 130);
+      hillGroup.add(hill);
+    }
+  }
+
+  /** 高尔夫球：带凹点纹理（滚动时能看出旋转）和一块贴地阴影 */
+  function buildBall() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256; canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.fillStyle = 'rgba(110,135,150,0.22)';
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < 16; x++) {
+        ctx.beginPath();
+        ctx.arc(x * 16 + (y % 2 ? 12 : 4), y * 16 + 8, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.fillStyle = '#ff5a4a';
+    ctx.beginPath(); ctx.arc(64, 64, 11, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#3f8cff';
+    ctx.beginPath(); ctx.arc(192, 64, 11, 0, Math.PI * 2); ctx.fill();
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+
+    const geo = new THREE.SphereGeometry(Config.PHYSICS.ballRadius, 28, 20);
+    const mat = new THREE.MeshPhongMaterial({ color: 0xffffff, map: tex, shininess: 70, specular: 0x555555 });
+    ballMesh = new THREE.Mesh(geo, mat);
+    scene.add(ballMesh);
+
+    const shadowGeo = new THREE.CircleGeometry(1, 20);
+    shadowGeo.rotateX(-Math.PI / 2);
+    ballShadow = new THREE.Mesh(shadowGeo, CourseBuilder.createShadowMaterial());
+    ballShadow.renderOrder = 3;
+    scene.add(ballShadow);
+  }
+
+  function layoutScenery() {
+    for (let i = 0; i < clouds.length; i++) {
+      const u = clouds[i].userData;
+      clouds[i].position.set(center.x + Math.cos(u.angle) * u.radius, u.height, center.z + Math.sin(u.angle) * u.radius);
+    }
+    for (let i = 0; i < hillGroup.children.length; i++) {
+      const hill = hillGroup.children[i], u = hill.userData;
+      hill.position.set(center.x + Math.cos(u.angle) * u.radius, Config.TERRAIN.edgeY - 6, center.z + Math.sin(u.angle) * u.radius);
+    }
+  }
+
+  /** 切换球洞：移除旧球场，挂上新球场，并把远景移到新球场周围 */
+  function setCourse(next) {
+    if (course) scene.remove(course.group);
+    course = next;
+    if (!course) return;
+    scene.add(course.group);
+    center.set((course.bounds.minX + course.bounds.maxX) / 2, 0, (course.bounds.minZ + course.bounds.maxZ) / 2);
+    layoutScenery();
+  }
+
+  function resize() {
+    const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Config.RENDER.maxPixelRatio));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.fov = w >= h ? Config.CAMERA.fovLandscape : Config.CAMERA.fovPortrait;
+    camera.updateProjectionMatrix();
+    Effects.resize(renderer.domElement.height, camera.fov);
+  }
+
+  function update(dt) {
+    for (let i = 0; i < clouds.length; i++) {
+      const cloud = clouds[i], u = cloud.userData;
+      u.angle += (u.speed * dt) / u.radius;
+      cloud.position.x = center.x + Math.cos(u.angle) * u.radius;
+      cloud.position.z = center.z + Math.sin(u.angle) * u.radius;
+    }
+    sky.position.copy(camera.position);
+  }
+
+  function render() {
+    renderer.render(scene, camera);
+  }
+
+  return {
+    init: init, resize: resize, update: update, render: render, setCourse: setCourse,
+    get scene() { return scene; },
+    get camera() { return camera; },
+    get renderer() { return renderer; },
+    get ballMesh() { return ballMesh; },
+    get ballShadow() { return ballShadow; },
+    get sunDir() { return sunDir; },
+    setBallVisible(visible) {
+      ballMesh.visible = visible;
+      ballShadow.visible = visible;
+    }
+  };
+})();
+/* =========================================================
+ * 6. BallPhysics —— 球物理
+ *    · 固定步长积分（由 Game 的主循环驱动），与渲染解耦
+ *    · 真实球与瞄准预览用的"幽灵球"共用同一个 integrate()，
+ *      因此预览的弹道 / 落点与实际击球完全一致
+ *    · 坐标单位：米；速度：米/秒
+ * ========================================================= */
+const BallPhysics = (() => {
+  const P = Config.PHYSICS;
+  const R = P.ballRadius;
+  let course = null;
+
+  /** 球状态。mode: 'rest' 静止 | 'air' 飞行 | 'roll' 滚动 | 'dead' 已终止（进洞 / 落水 / 出界） */
+  function createBody() {
+    return {
+      x: 0, y: 0, z: 0,          // 当前位置
+      px: 0, py: 0, pz: 0,       // 上一步位置（渲染插值用）
+      vx: 0, vy: 0, vz: 0,       // 速度
+      mode: 'rest',
+      time: 0,                   // 本次击球已模拟的时间
+      restTimer: 0,              // 低速持续时间
+      bounces: 0,                // 已弹跳次数
+      landed: false,             // 是否已经落地过
+      cupPass: false,            // 本次经过洞口是否已"涮洞"
+      inCanopy: false,
+      rollKeep: 1,               // 球杆的落地保留系数
+      result: ''                 // 结束原因：stopped / holed / water / ob
+    };
+  }
+
+  const ball = createBody();
+  const ghost = createBody();
+  const lastSafe = { x: 0, y: 0, z: 0 };     // 上一杆的位置（罚杆后回到这里）
+  const events = [];                          // 本步产生的事件，由 Game 消费后清空
+  const NO_EVENTS = { push: function () {} };
+
+  /** 瞄准预览的结果（复用的缓冲区，避免每帧分配） */
+  const preview = {
+    count: 0,
+    points: new Float32Array(Config.PREVIEW.maxPoints * 3),
+    landingIndex: -1,            // 首次落地点在 points 中的索引（推杆为 -1）
+    x: 0, y: 0, z: 0,            // 预测的最终位置
+    result: ''
+  };
+
+  function setCourse(c) { course = c; }
+
+  function emit(out, type, s, surface, speed) {
+    out.push({ type: type, x: s.x, y: s.y, z: s.z, surface: surface || '', speed: speed || 0 });
+  }
+
+  /** 按球杆、方向、力度给球赋初速度 */
+  function launchInto(s, yaw, power, club, surfaceKey) {
+    const surface = Config.SURFACES[surfaceKey] || Config.SURFACES.fairway;
+    const speed = club.maxSpeed * Utils.clamp(power, 0, 1) * surface.powerFactor;
+    const loft = club.loftDeg * Utils.DEG;
+    const horiz = Math.cos(loft) * speed;
+    s.vx = Math.sin(yaw) * horiz;
+    s.vz = -Math.cos(yaw) * horiz;
+    s.vy = Math.sin(loft) * speed;
+    s.mode = club.loftDeg > 0 ? 'air' : 'roll';
+    s.time = 0;
+    s.restTimer = 0;
+    s.bounces = 0;
+    s.cupPass = false;
+    s.inCanopy = false;
+    s.landed = s.mode === 'roll';
+    s.rollKeep = club.rollKeep;
+    s.result = '';
+  }
+
+  /** 树木碰撞：树干是竖直圆柱（反弹），树冠是球体（减速并向外推） */
+  function collideTrees(s, dt, out) {
+    const trees = course.trees;
+    if (!trees || !trees.length) return;
+    let inAny = false;
+    for (let i = 0; i < trees.length; i++) {
+      const t = trees[i];
+      const dx = s.x - t.x, dz = s.z - t.z;
+      const d2 = dx * dx + dz * dz;
+      const reach = Math.max(t.canopyR, t.trunkR + R);
+      if (d2 > reach * reach) continue;
+
+      if (s.y - R < t.trunkH) {
+        const rr = t.trunkR + R;
+        if (d2 < rr * rr) {
+          const d = Math.sqrt(d2) || 1e-4;
+          const nx = dx / d, nz = dz / d;
+          s.x = t.x + nx * rr;                       // 推出树干
+          s.z = t.z + nz * rr;
+          const vn = s.vx * nx + s.vz * nz;
+          if (vn < 0) {
+            s.vx -= (1 + P.treeRestitution) * vn * nx;
+            s.vz -= (1 + P.treeRestitution) * vn * nz;
+            emit(out, 'tree', s, '', -vn);
+          }
+          continue;
+        }
+      }
+
+      const dy = s.y - t.canopyY;
+      const d3sq = d2 + dy * dy;
+      if (d3sq < t.canopyR * t.canopyR) {
+        const f = Math.exp(-P.canopyDrag * dt);
+        s.vx *= f; s.vy *= f; s.vz *= f;
+        const d3 = Math.sqrt(d3sq) || 1e-4;
+        const push = (P.canopyPush * dt) / d3;
+        s.vx += dx * push; s.vz += dz * push;
+        if (!s.inCanopy) emit(out, 'tree', s, '', 1);
+        inAny = true;
+      }
+    }
+    s.inCanopy = inAny;
+  }
+
+  /** 进洞判定：球心在洞杯半径内且速度足够低 */
+  function tryHole(s, out, fromAir) {
+    const h = course.hole;
+    const dx = s.x - h.x, dz = s.z - h.z;
+    const r = P.holeRadius;
+    if (dx * dx + dz * dz > r * r) { s.cupPass = false; return false; }
+    const speed = Math.hypot(s.vx, s.vy, s.vz);
+    if (speed <= P.holeCaptureSpeed * (fromAir ? 1.6 : 1)) {
+      s.mode = 'dead';
+      s.result = 'holed';
+      s.vx = s.vy = s.vz = 0;
+      emit(out, 'holed', s);
+      return true;
+    }
+    if (!s.cupPass) {                                // 太快：涮洞而出，损失一点速度
+      s.cupPass = true;
+      s.vx *= 0.82; s.vz *= 0.82;
+      if (!fromAir) emit(out, 'lipOut', s);
+    }
+    return false;
+  }
+
+  /**
+   * 推进一步。这是整个物理的核心：飞行 / 弹跳 / 滚动 / 落水 / 出界 / 进洞都在这里。
+   * s: 球状态；out: 事件收集器
+   */
+  function integrate(s, dt, out) {
+    const c = course;
+    s.px = s.x; s.py = s.y; s.pz = s.z;
+    s.time += dt;
+
+    if (s.mode === 'air') {
+      /* ----- 飞行：重力 + 空气阻力 ----- */
+      const speed = Math.hypot(s.vx, s.vy, s.vz);
+      const k = P.airDrag * speed * dt;
+      s.vx -= s.vx * k;
+      s.vy -= P.gravity * dt + s.vy * k;
+      s.vz -= s.vz * k;
+
+      collideTrees(s, dt, out);
+
+      s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+
+      const surf = c.surfaceAt(s.x, s.z);
+      if (surf === 'water' && s.y - R <= c.waterLevel) {
+        s.y = c.waterLevel + R;
+        s.mode = 'dead';
+        s.result = 'water';
+        emit(out, 'water', s);
+        return;
+      }
+
+      const ground = c.heightAt(s.x, s.z) + R;
+      if (s.y <= ground) {
+        s.y = ground;
+        if (surf === 'ob') {
+          s.mode = 'dead';
+          s.result = 'ob';
+          emit(out, 'ob', s);
+          return;
+        }
+        if (tryHole(s, out, true)) return;
+
+        // 用地面法线把速度分解为法向 / 切向
+        const g = c.gradientAt(s.x, s.z);
+        const inv = 1 / Math.hypot(g.x, 1, g.z);
+        const nx = -g.x * inv, ny = inv, nz = -g.z * inv;
+        const vn = s.vx * nx + s.vy * ny + s.vz * nz;
+        const tx = s.vx - vn * nx, ty = s.vy - vn * ny, tz = s.vz - vn * nz;
+
+        const S = Config.SURFACES[surf] || Config.SURFACES.rough;
+        const keep = S.landingKeep * s.rollKeep;      // 落地时损失的切向速度
+
+        if (vn < -P.bounceMinNormalSpeed && s.bounces < P.maxBounces) {
+          /* ----- 弹跳 ----- */
+          const e = S.restitution;
+          s.vx = tx * keep - vn * e * nx;
+          s.vy = ty * keep - vn * e * ny;
+          s.vz = tz * keep - vn * e * nz;
+          s.bounces++;
+          if (!s.landed) { s.landed = true; emit(out, 'land', s, surf, -vn); }
+          else emit(out, 'bounce', s, surf, -vn);
+        } else {
+          /* ----- 不再弹起，转为滚动 ----- */
+          s.vx = tx * keep; s.vy = ty * keep; s.vz = tz * keep;
+          if (!s.landed) { s.landed = true; emit(out, 'land', s, surf, -vn); }
+          s.mode = 'roll';
+        }
+      }
+      return;
+    }
+
+    if (s.mode === 'roll') {
+      /* ----- 滚动：坡度加速 + 滚动阻力 ----- */
+      const surf = c.surfaceAt(s.x, s.z);
+      if (surf === 'water') { s.mode = 'dead'; s.result = 'water'; emit(out, 'water', s); return; }
+      if (surf === 'ob') { s.mode = 'dead'; s.result = 'ob'; emit(out, 'ob', s); return; }
+      const S = Config.SURFACES[surf] || Config.SURFACES.rough;
+
+      const g = c.gradientAt(s.x, s.z);
+      const acc = P.gravity * P.slopeFactor;
+      s.vx -= acc * g.x * dt;
+      s.vz -= acc * g.z * dt;
+
+      // 洞口对慢球有"吸入"作用（让擦边球更容易进洞）
+      const h = c.hole;
+      const hx = h.x - s.x, hz = h.z - s.z;
+      const hd = Math.hypot(hx, hz);
+      if (hd < P.holeRadius * 1.35 && hd > 1e-4 && Math.hypot(s.vx, s.vz) < P.holeCaptureSpeed * 0.6) {
+        const pull = (P.holeRimPull * dt) / hd;
+        s.vx += hx * pull; s.vz += hz * pull;
+      }
+
+      let speed = Math.hypot(s.vx, s.vz);
+      if (speed > 0) {
+        const dec = (S.rollingDecel + S.rollingDrag * speed) * dt;
+        const next = speed > dec ? speed - dec : 0;
+        s.vx *= next / speed; s.vz *= next / speed;
+        speed = next;
+      }
+
+      collideTrees(s, dt, out);
+
+      s.x += s.vx * dt; s.z += s.vz * dt;
+      s.y = c.heightAt(s.x, s.z) + R;
+
+      if (tryHole(s, out, false)) return;
+
+      if (speed < P.stopSpeed) {
+        s.restTimer += dt;
+        if (s.restTimer >= P.stopDelay) {
+          s.vx = s.vy = s.vz = 0;
+          s.mode = 'rest';
+          s.result = 'stopped';
+          emit(out, 'stopped', s, surf);
+          return;
+        }
+      } else {
+        s.restTimer = 0;
+      }
+
+      if (s.time > P.maxShotTime) {                  // 兜底：极端情况下强制停下
+        s.vx = s.vy = s.vz = 0;
+        s.mode = 'rest';
+        s.result = 'stopped';
+        emit(out, 'stopped', s, surf);
+      }
+    }
+  }
+
+  /* ---------- 对外接口 ---------- */
+
+  /** 把球静止地放在 (x, z) 上（发球台 / 罚杆复位） */
+  function place(x, z) {
+    ball.x = ball.px = lastSafe.x = x;
+    ball.z = ball.pz = lastSafe.z = z;
+    ball.y = ball.py = lastSafe.y = course.heightAt(x, z) + R;
+    ball.vx = ball.vy = ball.vz = 0;
+    ball.mode = 'rest';
+    ball.result = '';
+    events.length = 0;
+  }
+
+  /** 罚杆后回到上一杆的位置 */
+  function resetToLastSafe() {
+    ball.x = ball.px = lastSafe.x;
+    ball.y = ball.py = lastSafe.y;
+    ball.z = ball.pz = lastSafe.z;
+    ball.vx = ball.vy = ball.vz = 0;
+    ball.mode = 'rest';
+    ball.result = '';
+    events.length = 0;
+  }
+
+  /** 击球：记录安全位置并给球赋初速度 */
+  function hit(yaw, power, club) {
+    lastSafe.x = ball.x; lastSafe.y = ball.y; lastSafe.z = ball.z;
+    launchInto(ball, yaw, power, club, course.surfaceAt(ball.x, ball.z));
+    ball.px = ball.x; ball.py = ball.y; ball.pz = ball.z;
+    events.length = 0;
+  }
+
+  /** 推进一个固定步长 */
+  function step(dt) {
+    if (ball.mode !== 'air' && ball.mode !== 'roll') return;
+    integrate(ball, dt, events);
+  }
+
+  /** 渲染插值位置：alpha ∈ [0,1) 表示当前帧落在上一步与这一步之间的位置 */
+  function getRenderPosition(alpha, target) {
+    target.set(
+      ball.px + (ball.x - ball.px) * alpha,
+      ball.py + (ball.y - ball.py) * alpha,
+      ball.pz + (ball.z - ball.pz) * alpha
+    );
+    return target;
+  }
+
+  /**
+   * 瞄准预览：从当前球位出发，用同一套积分器把这一杆完整模拟一遍，
+   * 返回轨迹采样点、首次落点、最终停球点。不会影响真实的球。
+   */
+  function simulate(yaw, power, club) {
+    const dt = P.fixedTimeStep;
+    const pts = preview.points;
+    const maxPoints = Config.PREVIEW.maxPoints;
+    ghost.x = ball.x; ghost.y = ball.y; ghost.z = ball.z;
+    launchInto(ghost, yaw, power, club, course.surfaceAt(ball.x, ball.z));
+
+    let n = 1;
+    pts[0] = ghost.x; pts[1] = ghost.y; pts[2] = ghost.z;
+    preview.landingIndex = -1;
+
+    const maxSteps = Math.ceil(P.maxShotTime / dt) + 4;
+    for (let i = 0; i < maxSteps && (ghost.mode === 'air' || ghost.mode === 'roll'); i++) {
+      integrate(ghost, dt, NO_EVENTS);
+      const justLanded = ghost.landed && preview.landingIndex < 0;
+      if (justLanded) preview.landingIndex = n;
+      if (justLanded || i % Config.PREVIEW.sampleEvery === 0 || ghost.mode === 'rest' || ghost.mode === 'dead') {
+        if (n < maxPoints) {
+          pts[n * 3] = ghost.x; pts[n * 3 + 1] = ghost.y; pts[n * 3 + 2] = ghost.z;
+          n++;
+        }
+      }
+    }
+    // 落水 / 出界时没有"落地"事件，把终点当作落点
+    if (preview.landingIndex < 0 && (ghost.result === 'water' || ghost.result === 'ob')) {
+      preview.landingIndex = n - 1;
+    }
+    preview.count = n;
+    preview.x = ghost.x; preview.y = ghost.y; preview.z = ghost.z;
+    preview.result = ghost.result;
+    return preview;
+  }
+
+  function distanceToHole() {
+    return Math.hypot(course.hole.x - ball.x, course.hole.z - ball.z);
+  }
+
+  return {
+    ball: ball,
+    events: events,
+    setCourse: setCourse,
+    place: place,
+    resetToLastSafe: resetToLastSafe,
+    hit: hit,
+    step: step,
+    simulate: simulate,
+    getRenderPosition: getRenderPosition,
+    distanceToHole: distanceToHole
+  };
+})();
+
+/* =========================================================
+ * 7. Effects —— 粒子与扩散光环（击球 / 落地 / 沙坑 / 落水 / 进洞）
+ * ========================================================= */
+const Effects = (() => {
+  const MAX = 480;
+  let points = null, geometry = null, material = null;
+  let pos, col, size, alpha, vel, life, maxLife, grav, drag, baseSize;
+  let cursor = 0;
+  let color = null;                  // 延迟到 init() 中创建
+  const rings = [];
+
+  function init(scene) {
+    color = new THREE.Color();
+    pos = new Float32Array(MAX * 3);
+    col = new Float32Array(MAX * 3);
+    size = new Float32Array(MAX);
+    alpha = new Float32Array(MAX);
+    vel = new Float32Array(MAX * 3);
+    life = new Float32Array(MAX);
+    maxLife = new Float32Array(MAX);
+    grav = new Float32Array(MAX);
+    drag = new Float32Array(MAX);
+    baseSize = new Float32Array(MAX);
+
+    geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geometry.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+    geometry.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    geometry.setAttribute('aAlpha', new THREE.BufferAttribute(alpha, 1));
+
+    material = new THREE.ShaderMaterial({
+      uniforms: { uScale: { value: 600 } },
+      vertexShader: [
+        'attribute vec3 aColor;',
+        'attribute float aSize;',
+        'attribute float aAlpha;',
+        'uniform float uScale;',
+        'varying vec3 vColor;',
+        'varying float vAlpha;',
+        'void main() {',
+        '  vColor = aColor;',
+        '  vAlpha = aAlpha;',
+        '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+        '  gl_PointSize = aSize * uScale / max(0.1, -mv.z);',   // aSize 以世界单位计
+        '  gl_Position = projectionMatrix * mv;',
+        '}'
+      ].join('\n'),
+      fragmentShader: [
+        'varying vec3 vColor;',
+        'varying float vAlpha;',
+        'void main() {',
+        '  float d = length(gl_PointCoord - 0.5);',
+        '  if (d > 0.5) discard;',
+        '  gl_FragColor = vec4(vColor, vAlpha * smoothstep(0.5, 0.3, d));',
+        '  #include <colorspace_fragment>',
+        '}'
+      ].join('\n'),
+      transparent: true,
+      depthWrite: false
+    });
+
+    points = new THREE.Points(geometry, material);
+    points.frustumCulled = false;
+    points.renderOrder = 6;
+    scene.add(points);
+
+    // 光环对象池
+    const ringGeo = new THREE.RingGeometry(0.82, 1, 48);
+    ringGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 6; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide
+      });
+      const mesh = new THREE.Mesh(ringGeo, mat);
+      mesh.visible = false;
+      mesh.renderOrder = 5;
+      scene.add(mesh);
+      rings.push({ mesh: mesh, mat: mat, t: 0, dur: 1, max: 3 });
+    }
+  }
+
+  /** 让粒子的大小以"世界单位"解释：uScale = 画布像素高度 / (2·tan(fov/2)) */
+  function resize(pixelHeight, fovDeg) {
+    if (!material) return;
+    material.uniforms.uScale.value = pixelHeight / (2 * Math.tan((fovDeg * Utils.DEG) / 2));
+  }
+
+  /**
+   * 发射一批粒子。
+   * o: { x, y, z, count, colors[], speed, up, spread, size, life, gravity, drag, radius }
+   */
+  function burst(o) {
+    if (!points) return;
+    const count = o.count || 12;
+    const colors = o.colors || [o.color || 0xffffff];
+    const speed = o.speed || 3;
+    const up = o.up || 0;
+    const spread = o.spread == null ? 1 : o.spread;
+    const radius = o.radius || 0;
+    for (let i = 0; i < count; i++) {
+      const idx = cursor;
+      cursor = (cursor + 1) % MAX;
+      const i3 = idx * 3;
+      const ang = Math.random() * Math.PI * 2;
+      const sp = speed * (0.45 + Math.random() * 0.75);
+      pos[i3] = o.x + (Math.random() - 0.5) * radius;
+      pos[i3 + 1] = o.y + (Math.random() - 0.5) * radius * 0.4;
+      pos[i3 + 2] = o.z + (Math.random() - 0.5) * radius;
+      vel[i3] = Math.cos(ang) * spread * sp + (o.vx || 0);
+      vel[i3 + 1] = up * (0.5 + Math.random() * 0.8) + Math.random() * sp * 0.35;
+      vel[i3 + 2] = Math.sin(ang) * spread * sp + (o.vz || 0);
+      color.set(colors[(Math.random() * colors.length) | 0]);
+      col[i3] = color.r; col[i3 + 1] = color.g; col[i3 + 2] = color.b;
+      baseSize[idx] = (o.size || 0.3) * (0.6 + Math.random() * 0.8);
+      maxLife[idx] = life[idx] = (o.life || 0.8) * (0.6 + Math.random() * 0.7);
+      grav[idx] = o.gravity == null ? 9 : o.gravity;
+      drag[idx] = o.drag || 0.6;
+      alpha[idx] = 1;
+      size[idx] = baseSize[idx];
+    }
+  }
+
+  /** 在地面上放一个向外扩散的光环 */
+  function ring(x, y, z, hex, maxScale, duration) {
+    for (let i = 0; i < rings.length; i++) {
+      const r = rings[i];
+      if (r.t > 0) continue;
+      r.t = r.dur = duration || 0.7;
+      r.max = maxScale || 3;
+      r.mat.color.set(hex);
+      r.mesh.position.set(x, y, z);
+      r.mesh.scale.setScalar(0.2);
+      r.mesh.visible = true;
+      return;
+    }
+  }
+
+  function update(dt) {
+    if (!points) return;
+    for (let i = 0; i < MAX; i++) {
+      if (life[i] <= 0) continue;
+      life[i] -= dt;
+      if (life[i] <= 0) { alpha[i] = 0; size[i] = 0; continue; }
+      const i3 = i * 3;
+      vel[i3 + 1] -= grav[i] * dt;
+      const f = Math.max(0, 1 - drag[i] * dt);
+      vel[i3] *= f; vel[i3 + 1] *= f; vel[i3 + 2] *= f;
+      pos[i3] += vel[i3] * dt; pos[i3 + 1] += vel[i3 + 1] * dt; pos[i3 + 2] += vel[i3 + 2] * dt;
+      const k = life[i] / maxLife[i];
+      alpha[i] = Math.min(1, k * 2.2);
+      size[i] = baseSize[i] * (0.5 + 0.5 * k);
+    }
+    geometry.attributes.position.needsUpdate = true;
+    geometry.attributes.aColor.needsUpdate = true;
+    geometry.attributes.aSize.needsUpdate = true;
+    geometry.attributes.aAlpha.needsUpdate = true;
+
+    for (let i = 0; i < rings.length; i++) {
+      const r = rings[i];
+      if (r.t <= 0) continue;
+      r.t -= dt;
+      if (r.t <= 0) { r.mesh.visible = false; continue; }
+      const k = 1 - r.t / r.dur;
+      const eased = 1 - (1 - k) * (1 - k) * (1 - k);
+      r.mesh.scale.setScalar(0.2 + (r.max - 0.2) * eased);
+      r.mat.opacity = (1 - k) * 0.9;
+    }
+  }
+
+  return { init: init, resize: resize, burst: burst, ring: ring, update: update };
+})();
+
+/* =========================================================
+ * 8. AimGuide —— 瞄准辅助
+ *    · 方向指示线：从球出发、贴地排列的小圆点（朝目标方向流动）
+ *    · 弹道预览：沿预测轨迹等距排列的小球
+ *    · 落点标记：首次落地处的圆环（落水 / 出界会变色）+ 预测停球点的小环
+ * ========================================================= */
+const AimGuide = (() => {
+  const PV = Config.PREVIEW;
+  const R = Config.PHYSICS.ballRadius;
+  let course = null;
+  let dirMesh, arcMesh, rollMesh, landingRing, landingDot, restRing, ballMarker, holeMarker;
+  let dummy = null, origin = null;   // 延迟到 init() 中创建
+  let yaw = 0;
+  let dirPhase = 0;
+  let pv = null;                 // 当前预览数据（BallPhysics.preview）
+  let isPutter = false;
+  let topMarkersOn = false;
+  let topBall = null, topHole = null;   // 延迟到 init() 中创建
+  let topScale = 1;
+
+  const DECAL = { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 };
+
+  function init(scene) {
+    dummy = new THREE.Object3D();
+    origin = new THREE.Vector3();
+    topBall = new THREE.Vector3();
+    topHole = new THREE.Vector3();
+    const flat = new THREE.CircleGeometry(1, 14);
+    flat.rotateX(-Math.PI / 2);
+
+    dirMesh = new THREE.InstancedMesh(flat, new THREE.MeshBasicMaterial(Object.assign({ color: 0xffffff, opacity: 0.92 }, DECAL)), PV.dirDots);
+    rollMesh = new THREE.InstancedMesh(flat, new THREE.MeshBasicMaterial(Object.assign({ color: 0xffffff, opacity: 0.62 }, DECAL)), PV.rollDots);
+    arcMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95 }), PV.arcDots);
+
+    const ringGeo = new THREE.RingGeometry(0.8, 1, 48);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial(Object.assign({ color: 0xffe45c, opacity: 0.98, side: THREE.DoubleSide }, DECAL));
+    landingRing = new THREE.Mesh(ringGeo, ringMat);
+
+    const dotGeo = new THREE.CircleGeometry(0.24, 20);
+    dotGeo.rotateX(-Math.PI / 2);
+    landingDot = new THREE.Mesh(dotGeo, new THREE.MeshBasicMaterial(Object.assign({ color: 0xffe45c, opacity: 0.95 }, DECAL)));
+
+    const restGeo = new THREE.RingGeometry(0.36, 0.52, 32);
+    restGeo.rotateX(-Math.PI / 2);
+    restRing = new THREE.Mesh(restGeo, new THREE.MeshBasicMaterial(Object.assign({ color: 0xffffff, opacity: 0.9, side: THREE.DoubleSide }, DECAL)));
+
+    // 俯视视角下球 / 洞的标记：关闭深度测试，保证在高处也能看见
+    const markerGeo = new THREE.RingGeometry(0.76, 1, 40);
+    markerGeo.rotateX(-Math.PI / 2);
+    ballMarker = new THREE.Mesh(markerGeo, new THREE.MeshBasicMaterial({
+      color: 0xffffff, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, side: THREE.DoubleSide
+    }));
+    holeMarker = new THREE.Mesh(markerGeo, new THREE.MeshBasicMaterial({
+      color: 0xff4b4b, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, side: THREE.DoubleSide
+    }));
+
+    [dirMesh, arcMesh, rollMesh, landingRing, landingDot, restRing, ballMarker, holeMarker].forEach(function (mesh) {
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      mesh.renderOrder = 4;
+      scene.add(mesh);
+    });
+    ballMarker.renderOrder = 7;
+    holeMarker.renderOrder = 7;
+  }
+
+  function setCourse(c) { course = c; }
+
+  /** 只显示方向指示线（瞄准阶段、尚未蓄力） */
+  function showDirection(ballPos, dirYaw) {
+    origin.copy(ballPos);
+    yaw = dirYaw;
+    pv = null;
+    dirMesh.visible = true;
+  }
+
+  /** 显示方向线 + 弹道预览 + 落点（蓄力阶段） */
+  function showPreview(ballPos, dirYaw, previewData, club) {
+    origin.copy(ballPos);
+    yaw = dirYaw;
+    pv = previewData;
+    isPutter = club.loftDeg <= 0;
+    dirMesh.visible = true;
+  }
+
+  function hide() {
+    pv = null;
+    dirMesh.visible = arcMesh.visible = rollMesh.visible = false;
+    landingRing.visible = landingDot.visible = restRing.visible = false;
+  }
+
+  /** 俯视视角下高亮球和洞 */
+  function setTopMarkers(visible, ballPos, holePos, cameraHeight) {
+    topMarkersOn = visible;
+    ballMarker.visible = holeMarker.visible = visible;
+    if (!visible) return;
+    topBall.copy(ballPos);
+    topHole.copy(holePos);
+    topScale = Utils.clamp(cameraHeight * 0.012, 0.55, 4.2);
+    ballMarker.position.set(ballPos.x, ballPos.y + 0.1, ballPos.z);
+    holeMarker.position.set(holePos.x, holePos.y + 0.1, holePos.z);
+    ballMarker.scale.setScalar(topScale);
+    holeMarker.scale.setScalar(topScale);
+  }
+
+  /** 方向指示线：贴地小圆点，流动动画；遇到水或出界就停下 */
+  function drawDirection(scale) {
+    const sx = Math.sin(yaw), sz = -Math.cos(yaw);
+    let n = 0;
+    for (let i = 0; i < PV.dirDots; i++) {
+      const d = 0.9 + i * PV.dirSpacing + dirPhase;
+      const x = origin.x + sx * d, z = origin.z + sz * d;
+      const surf = course.surfaceAt(x, z);
+      if (surf === 'ob' || surf === 'water') break;
+      const fade = 1 - (i / PV.dirDots) * 0.6;
+      dummy.position.set(x, course.heightAt(x, z) + 0.07, z);
+      dummy.scale.setScalar((0.14 * fade + 0.03) * scale);
+      dummy.updateMatrix();
+      dirMesh.setMatrixAt(n++, dummy.matrix);
+    }
+    dirMesh.count = n;
+    dirMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /**
+   * 沿轨迹按弧长等距放置小点。
+   * pts: 轨迹点 (x,y,z)；[start, end): 使用的线段范围；lift: 离地高度
+   */
+  function fillDots(mesh, pts, start, end, spacing, radius, lift, shrink, scale) {
+    const max = mesh.instanceMatrix.count;
+    let n = 0;
+    let acc = spacing * 0.6;
+    for (let i = start; i < end && n < max; i++) {
+      const ax = pts[i * 3], ay = pts[i * 3 + 1], az = pts[i * 3 + 2];
+      const bx = pts[i * 3 + 3], by = pts[i * 3 + 4], bz = pts[i * 3 + 5];
+      const seg = Math.hypot(bx - ax, by - ay, bz - az);
+      if (seg <= 1e-6) continue;
+      let t = acc;
+      while (t <= seg && n < max) {
+        const k = t / seg;
+        dummy.position.set(ax + (bx - ax) * k, ay + (by - ay) * k + lift, az + (bz - az) * k);
+        dummy.scale.setScalar(radius * (1 - shrink * (n / max)) * scale);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(n++, dummy.matrix);
+        t += spacing;
+      }
+      acc = t - seg;
+    }
+    mesh.count = n;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.visible = n > 0;
+  }
+
+  function drawPreview(time, scale) {
+    const pts = pv.points;
+    const last = pv.count - 1;
+    const land = pv.landingIndex;
+    const flightEnd = land >= 0 ? land : last;
+
+    // 飞行弹道（推杆没有飞行段）
+    if (isPutter || land <= 0) {
+      arcMesh.visible = false;
+    } else {
+      fillDots(arcMesh, pts, 0, flightEnd, PV.arcSpacing, 0.15, 0, 0.45, scale);
+    }
+
+    // 落地后的滚动路线
+    if (PV.showRollPath && land >= 0 && land < last) {
+      fillDots(rollMesh, pts, land, last, PV.rollSpacing, 0.11, -R + 0.07, 0.3, scale);
+    } else if (isPutter) {
+      fillDots(rollMesh, pts, 0, last, PV.rollSpacing, 0.12, -R + 0.07, 0.3, scale);
+    } else {
+      rollMesh.visible = false;
+    }
+
+    // 落点圆环：落水变蓝、出界变红
+    let ringX, ringY, ringZ, tone = 0xffe45c;
+    if (land >= 0) {
+      ringX = pts[land * 3]; ringY = pts[land * 3 + 1] - R + 0.09; ringZ = pts[land * 3 + 2];
+      const surf = course.surfaceAt(ringX, ringZ);
+      if (surf === 'water') tone = 0x4fc3ff;
+      else if (surf === 'ob') tone = 0xff5a4a;
+    } else if (pv.result === 'water' || pv.result === 'ob') {
+      ringX = pv.x; ringY = pv.y - R + 0.09; ringZ = pv.z;
+      tone = pv.result === 'water' ? 0x4fc3ff : 0xff5a4a;
+    } else {
+      ringX = NaN;
+    }
+    if (ringX === ringX) {
+      const pulse = 1 + Math.sin(time * 6) * 0.1;
+      landingRing.visible = landingDot.visible = true;
+      landingRing.position.set(ringX, ringY, ringZ);
+      landingRing.scale.setScalar((isPutter ? 0.62 : 0.95) * pulse * scale);
+      landingRing.material.color.set(tone);
+      landingDot.position.set(ringX, ringY, ringZ);
+      landingDot.scale.setScalar(scale);
+      landingDot.material.color.set(tone);
+    } else {
+      landingRing.visible = landingDot.visible = false;
+    }
+
+    // 预测停球点
+    if (pv.result === 'stopped') {
+      restRing.visible = true;
+      restRing.position.set(pv.x, pv.y - R + 0.08, pv.z);
+      restRing.scale.setScalar(scale);
+    } else {
+      restRing.visible = false;
+    }
+  }
+
+  /** 每帧调用：推进动画并重画（点很少，开销可忽略） */
+  function update(dt, time, viewScale) {
+    dirPhase = (dirPhase + dt * 2.2) % PV.dirSpacing;
+    if (dirMesh.visible) drawDirection(viewScale);
+    if (pv) drawPreview(time, viewScale);
+    if (topMarkersOn) {
+      const s = topScale * (1 + Math.sin(time * 5) * 0.08);
+      ballMarker.scale.setScalar(s);
+      holeMarker.scale.setScalar(s);
+    }
+  }
+
+  return {
+    init: init, setCourse: setCourse,
+    showDirection: showDirection, showPreview: showPreview, hide: hide,
+    setTopMarkers: setTopMarkers, update: update
+  };
+})();
+/* =========================================================
+ * 9. CameraController —— 相机逻辑
+ *    相机始终围绕"目标位姿"做指数平滑，因此任何切换（瞄准 → 飞行 → 停球 → 俯视）
+ *    都是连续运动，不会跳变。
+ *    · 跟随视角：瞄准时在球后方；球飞行时尾随；停球后自动回到球后方并朝向球洞
+ *    · 俯视视角：从正上方俯视，并自动调整高度让球和球洞同时入画
+ * ========================================================= */
+const CameraController = (() => {
+  const C = Config.CAMERA;
+  const S = GameState.S;
+  let camera = null;
+  let mode = 'follow';                   // 'follow' | 'top'
+  let baseYaw = 0;                       // 视角朝向（地面投影），也是瞄准的基准方向
+  let pitch = C.followPitchDefault;      // 跟随视角的俯仰
+  let yaw = 0;                           // 平滑后的实际朝向
+  let orbit = 0;                         // 菜单 / 进洞时的环绕角
+  let ready = false;                     // false 时下一帧直接就位（不插值）
+  let topHeight = 0;
+  let pos, look, tPos, tLook, up, tUp, focus;   // 延迟到 init() 中创建
+
+  function init(cam) {
+    camera = cam;
+    pos = new THREE.Vector3();
+    look = new THREE.Vector3();
+    tPos = new THREE.Vector3();
+    tLook = new THREE.Vector3();
+    up = new THREE.Vector3(0, 1, 0);
+    tUp = new THREE.Vector3(0, 1, 0);
+    focus = new THREE.Vector3();
+  }
+
+  /** 转动视角：dx / dy 为屏幕像素位移（向右拖 → 视角右转；向下拖 → 视角抬高） */
+  function rotate(dx, dy) {
+    baseYaw = Utils.wrapAngle(baseYaw + dx * Config.INPUT.lookSensitivity);
+    if (mode === 'follow') {
+      pitch = Utils.clamp(pitch + dy * Config.INPUT.pitchSensitivity, C.followPitchMin, C.followPitchMax);
+    }
+  }
+
+  function rotateByAngle(angle) { baseYaw = Utils.wrapAngle(baseYaw + angle); }
+
+  /** 把视角朝向对准某个方向；instant = true 时立即就位（切洞时用） */
+  function alignTo(targetYaw, instant) {
+    baseYaw = Utils.wrapAngle(targetYaw);
+    if (instant) { yaw = baseYaw; ready = false; }
+  }
+
+  function setMode(next) { mode = next; }
+  function toggleMode() { mode = mode === 'follow' ? 'top' : 'follow'; return mode; }
+  function snap() { ready = false; }
+
+  /** 根据当前状态计算相机的目标位姿 */
+  function computeTargets(dt, ctx) {
+    const st = ctx.state;
+    const b = ctx.ball;
+    let yawTarget = baseYaw;
+    let dist = 0, height = 0, lookAhead = 0;
+    tUp.set(0, 1, 0);
+    focus.copy(b);
+
+    if (st === S.MENU) {
+      /* 开始界面：绕发球台缓慢环绕，展示球场 */
+      orbit += dt * 0.1;
+      yawTarget = orbit;
+      focus.y += 2;
+      dist = C.menuOrbitDistance;
+      height = C.menuOrbitHeight;
+    } else if (st === S.HOLED || st === S.HOLE_SUMMARY || st === S.GAME_OVER) {
+      /* 进洞后：绕球洞环绕 */
+      orbit += dt * 0.35;
+      yawTarget = orbit;
+      focus.set(ctx.hole.x, ctx.hole.y + 0.6, ctx.hole.z);
+      dist = C.holeOrbitDistance;
+      height = C.holeOrbitHeight;
+    } else if (st === S.BALL_FLYING || st === S.BALL_ROLLING || st === S.PENALTY) {
+      /* 球在运动：尾随。相机高度随球的飞行高度按比例抬升，保留"球飞起来"的感觉 */
+      const flying = st === S.BALL_FLYING;
+      dist = flying ? C.flyDistance : C.rollDistance;
+      height = (flying ? C.flyHeight : C.rollHeight) + (b.y - ctx.groundY) * C.flyAltitudeRatio;
+      lookAhead = 4;
+      if (st !== S.PENALTY && Math.hypot(ctx.vx, ctx.vz) > 2.5) {
+        yawTarget = Utils.yawTo(ctx.vx, ctx.vz);
+      }
+    } else {
+      /* 瞄准 / 蓄力 / 切洞：相机位于球后方，朝向即瞄准方向 */
+      dist = C.followDistance * Math.cos(pitch);
+      height = C.followDistance * Math.sin(pitch) + 0.6;
+      lookAhead = C.lookAhead;
+    }
+
+    if (mode === 'top' && st !== S.MENU) {
+      /* 俯视：取球与洞的中点作为画面中心，并算出让两者同时入画所需的高度 */
+      const hx = ctx.hole.x - b.x, hz = ctx.hole.z - b.z;
+      yaw = ready ? Utils.dampAngle(yaw, baseYaw, C.yawLambda, dt) : baseYaw;
+      const fx = Math.sin(yaw), fz = -Math.cos(yaw);       // 屏幕"上"方向
+      const rx = Math.cos(yaw), rz = Math.sin(yaw);        // 屏幕"右"方向
+      const along = Math.abs(hx * fx + hz * fz);
+      const across = Math.abs(hx * rx + hz * rz);
+      const tanV = Math.tan((camera.fov * Utils.DEG) / 2);
+      const tanH = tanV * camera.aspect;
+      const need = Math.max(along / tanV, across / tanH) * C.topMargin + 14;
+      topHeight = Utils.clamp(need, C.topMinHeight, C.topMaxHeight);
+      focus.set(b.x + hx * 0.5, ctx.course.heightAt(b.x + hx * 0.5, b.z + hz * 0.5), b.z + hz * 0.5);
+      tPos.set(focus.x, focus.y + topHeight, focus.z);
+      tLook.copy(focus);
+      tUp.set(fx, 0, fz);
+      return;
+    }
+    topHeight = 0;
+
+    yaw = ready ? Utils.dampAngle(yaw, yawTarget, C.yawLambda, dt) : yawTarget;
+    const sx = Math.sin(yaw), sz = -Math.cos(yaw);
+    tPos.set(focus.x - sx * dist, focus.y + height, focus.z - sz * dist);
+    tLook.set(focus.x + sx * lookAhead, focus.y + 0.7, focus.z + sz * lookAhead);
+
+    // 不要钻进地里
+    const floor = ctx.course.heightAt(tPos.x, tPos.z) + 1.2;
+    if (tPos.y < floor) tPos.y = floor;
+  }
+
+  function update(dt, ctx) {
+    computeTargets(dt, ctx);
+    if (!ready) {
+      pos.copy(tPos); look.copy(tLook); up.copy(tUp);
+      ready = true;
+    } else {
+      pos.lerp(tPos, 1 - Math.exp(-C.positionLambda * dt));
+      look.lerp(tLook, 1 - Math.exp(-C.lookLambda * dt));
+      up.lerp(tUp, 1 - Math.exp(-6 * dt)).normalize();
+    }
+    camera.position.copy(pos);
+    camera.up.copy(up);
+    camera.lookAt(look);
+  }
+
+  return {
+    init: init, update: update, rotate: rotate, rotateByAngle: rotateByAngle, alignTo: alignTo,
+    setMode: setMode, toggleMode: toggleMode, snap: snap,
+    get mode() { return mode; },
+    get baseYaw() { return baseYaw; },
+    get topHeight() { return topHeight; },
+    get heightAboveFocus() { return Math.max(1, pos.y - look.y); }
+  };
+})();
+
+/* =========================================================
+ * 10. InputController —— 触控 / 鼠标 / 键盘
+ *     · 屏幕下半区按下 → "击球手势"（向后拉蓄力，松手击球）
+ *     · 屏幕上半区按下 → "转视角手势"
+ *     · 多点触控：已有手势时再按下第二根手指 → 取消当前蓄力并忽略这些手指，
+ *       避免两根手指交替触发导致输入状态错乱
+ *     · 鼠标与触摸走同一套逻辑（右键 / Shift+拖动 强制转视角）
+ * ========================================================= */
+const InputController = (() => {
+  let canvas = null, handlers = null;
+  let gesture = null;                    // { type: 'aim' | 'look', id, startX, startY, lastX, lastY }
+  const ignoredTouches = new Set();      // 已取消手势的手指，抬起前不再响应
+  const keys = { left: false, right: false };
+
+  function init(canvasEl, h) {
+    canvas = canvasEl;
+    handlers = h;
+    canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+    canvas.addEventListener('touchend', onTouchEnd, { passive: false });
+    canvas.addEventListener('touchcancel', onTouchEnd, { passive: false });
+    canvas.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('blur', cancelAll);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
+    // 禁止浏览器默认手势：双指缩放、长按菜单、双击缩放
+    const prevent = function (e) { e.preventDefault(); };
+    document.addEventListener('gesturestart', prevent, { passive: false });
+    document.addEventListener('gesturechange', prevent, { passive: false });
+    document.addEventListener('contextmenu', prevent);
+    document.addEventListener('dblclick', prevent);
+  }
+
+  function inShotZone(y) {
+    return y >= canvas.clientHeight * (1 - Config.INPUT.shotZoneRatio);
+  }
+
+  /** 满力度所需的拖动长度（像素），随屏幕高度自适应 */
+  function maxPullPx() {
+    return Utils.clamp(canvas.clientHeight * Config.INPUT.maxPullRatio, Config.INPUT.maxPullMinPx, Config.INPUT.maxPullMaxPx);
+  }
+
+  function beginGesture(id, clientX, clientY, forceLook) {
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left, y = clientY - rect.top;
+    const wantAim = !forceLook && inShotZone(y);
+    if (wantAim && handlers.canAim()) {
+      gesture = { type: 'aim', id: id, startX: x, startY: y, lastX: x, lastY: y };
+      handlers.onAimStart(x, y);
+    } else if (!wantAim && handlers.canLook()) {
+      gesture = { type: 'look', id: id, startX: x, startY: y, lastX: x, lastY: y };
+    } else {
+      ignoredTouches.add(id);            // 当前状态不接受这个手势
+    }
+  }
+
+  function moveGesture(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left, y = clientY - rect.top;
+    if (gesture.type === 'aim') {
+      handlers.onAimMove(x, y);
+    } else {
+      handlers.onLook(x - gesture.lastX, y - gesture.lastY);
+    }
+    gesture.lastX = x;
+    gesture.lastY = y;
+  }
+
+  function endGesture(cancelled) {
+    const g = gesture;
+    gesture = null;
+    if (!g) return;
+    if (g.type === 'aim') {
+      if (cancelled) handlers.onAimCancel('cancelled'); else handlers.onAimEnd();
+    }
+  }
+
+  /* ---------- 触摸 ---------- */
+  function onTouchStart(e) {
+    e.preventDefault();                   // 阻止滚动 / 缩放等浏览器行为
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (gesture) {
+        // 第二根手指按下：安全取消当前手势
+        if (gesture.type === 'aim') handlers.onAimCancel('second-touch');
+        ignoredTouches.add(gesture.id);
+        ignoredTouches.add(t.identifier);
+        gesture = null;
+        continue;
+      }
+      if (ignoredTouches.has(t.identifier)) continue;
+      beginGesture(t.identifier, t.clientX, t.clientY, false);
+    }
+  }
+
+  function onTouchMove(e) {
+    e.preventDefault();
+    if (!gesture || gesture.id === 'mouse') return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === gesture.id) moveGesture(t.clientX, t.clientY);
+    }
+  }
+
+  function onTouchEnd(e) {
+    e.preventDefault();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const id = e.changedTouches[i].identifier;
+      ignoredTouches.delete(id);
+      if (gesture && gesture.id === id) endGesture(e.type === 'touchcancel');
+    }
+  }
+
+  /* ---------- 鼠标 ---------- */
+  function onMouseDown(e) {
+    if (e.button !== 0 && e.button !== 2) return;
+    e.preventDefault();
+    if (gesture && gesture.id === 'mouse') endGesture(true);   // 上一次松开事件丢失时的兜底
+    if (gesture) return;
+    beginGesture('mouse', e.clientX, e.clientY, e.button === 2 || e.shiftKey);
+  }
+
+  function onMouseMove(e) {
+    if (gesture && gesture.id === 'mouse') moveGesture(e.clientX, e.clientY);
+  }
+
+  function onMouseUp(e) {
+    if (gesture && gesture.id === 'mouse') endGesture(false);
+  }
+
+  /* ---------- 键盘（桌面测试辅助） ---------- */
+  function onKeyDown(e) {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    switch (e.key) {
+      case 'ArrowLeft': case 'a': case 'A': keys.left = true; break;
+      case 'ArrowRight': case 'd': case 'D': keys.right = true; break;
+      case '1': handlers.onKey('club', 'driver'); break;
+      case '2': handlers.onKey('club', 'iron'); break;
+      case '3': handlers.onKey('club', 'putter'); break;
+      case 'v': case 'V': handlers.onKey('view'); break;
+      case 'm': case 'M': handlers.onKey('sound'); break;
+      case 'Escape': case 'p': case 'P': handlers.onKey('pause'); break;
+      default: return;
+    }
+    e.preventDefault();
+  }
+
+  function onKeyUp(e) {
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = false;
+    if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
+  }
+
+  /** 取消所有进行中的手势（失焦 / 页面隐藏 / 窗口尺寸变化时调用） */
+  function cancelAll() {
+    keys.left = keys.right = false;
+    if (!gesture) return;
+    if (gesture.id !== 'mouse') ignoredTouches.add(gesture.id);
+    endGesture(true);
+  }
+
+  return {
+    init: init, cancelAll: cancelAll, maxPullPx: maxPullPx,
+    /** 键盘转向：-1 左 / 0 / +1 右 */
+    getTurnAxis() { return (keys.right ? 1 : 0) - (keys.left ? 1 : 0); },
+    get isBusy() { return gesture !== null; }
+  };
+})();
+
+/* =========================================================
+ * 11. UIManager —— HUD 与面板
+ *     只负责把状态"画"到 DOM 上，不含玩法逻辑；
+ *     所有按钮通过 handlers 回调交给 Game 处理。
+ * ========================================================= */
+const UIManager = (() => {
+  const el = {};
+  let toastTimer = 0;
+  let lastDistance = -1, lastPower = -1, lastStrokes = -1, lastTotal = -1;
+
+  function init() {
+    const ids = [
+      'hud', 'hud-hole', 'hud-par', 'hud-strokes', 'hud-total', 'hud-dist',
+      'btn-view', 'btn-view-label', 'btn-sound', 'btn-pause',
+      'btn-start', 'btn-resume', 'btn-help', 'btn-help-close', 'btn-restart', 'btn-restart-pause', 'btn-next',
+      'toast', 'hint', 'hint-text', 'power-fill', 'power-value', 'club-bar',
+      'aim-overlay', 'aim-band', 'aim-band-shadow', 'aim-anchor', 'aim-knob', 'aim-knob-core',
+      'flash', 'fade',
+      'screen-start', 'screen-pause', 'screen-help', 'screen-hole', 'screen-summary',
+      'hole-kicker', 'hole-title', 'hole-strokes', 'hole-par', 'hole-total', 'btn-next',
+      'summary-title', 'summary-rel', 'summary-body', 'summary-best',
+      'boot', 'boot-bar', 'boot-status', 'boot-error', 'boot-retry'
+    ];
+    for (let i = 0; i < ids.length; i++) el[ids[i]] = document.getElementById(ids[i]);
+  }
+
+  /** 绑定按钮事件：handlers 由 Game 提供 */
+  function bind(handlers) {
+    const click = function (id, fn) {
+      el[id].addEventListener('click', function (e) { e.preventDefault(); fn(); });
+    };
+    click('btn-start', handlers.onStart);
+    click('btn-next', handlers.onNext);
+    click('btn-restart', handlers.onRestart);
+    click('btn-restart-pause', handlers.onRestart);
+    click('btn-resume', handlers.onResume);
+    click('btn-pause', handlers.onPause);
+    click('btn-help', handlers.onHelp);
+    click('btn-help-close', handlers.onHelpClose);
+    click('btn-view', handlers.onToggleView);
+    click('btn-sound', handlers.onToggleSound);
+    click('boot-retry', function () { window.location.reload(); });
+
+    const clubButtons = el['club-bar'].querySelectorAll('.club-btn');
+    for (let i = 0; i < clubButtons.length; i++) {
+      clubButtons[i].addEventListener('click', function (e) {
+        e.preventDefault();
+        handlers.onClub(this.getAttribute('data-club'));
+      });
+    }
+  }
+
+  /* ---------- HUD ---------- */
+  function setHudVisible(visible) { el.hud.classList.toggle('is-on', visible); }
+
+  function setHoleInfo(index, par) {
+    el['hud-hole'].textContent = '第 ' + index + ' 洞';
+    el['hud-par'].textContent = String(par);
+  }
+
+  function bump(node) {                    // 数字变化时的小动画
+    node.classList.remove('is-bump');
+    void node.offsetWidth;
+    node.classList.add('is-bump');
+  }
+
+  function setStrokes(strokes, total) {
+    if (strokes !== lastStrokes) {
+      el['hud-strokes'].textContent = String(strokes);
+      if (lastStrokes !== -1) bump(el['hud-strokes']);
+      lastStrokes = strokes;
+    }
+    if (total !== lastTotal) {
+      el['hud-total'].textContent = String(total);
+      if (lastTotal !== -1) bump(el['hud-total']);
+      lastTotal = total;
+    }
+  }
+
+  function setDistance(meters) {
+    const d = Math.round(meters);
+    if (d === lastDistance) return;
+    lastDistance = d;
+    el['hud-dist'].textContent = d + ' m';
+  }
+
+  function setClub(clubId) {
+    const buttons = el['club-bar'].querySelectorAll('.club-btn');
+    for (let i = 0; i < buttons.length; i++) {
+      buttons[i].setAttribute('aria-checked', buttons[i].getAttribute('data-club') === clubId ? 'true' : 'false');
+    }
+  }
+
+  /** 球杆按钮是否可点（球在运动时锁定） */
+  function setClubEnabled(enabled) {
+    const buttons = el['club-bar'].querySelectorAll('.club-btn');
+    for (let i = 0; i < buttons.length; i++) buttons[i].disabled = !enabled;
+  }
+
+  function setPower(power) {
+    const p = Math.round(Utils.clamp(power, 0, 1) * 100);
+    if (p === lastPower) return;
+    lastPower = p;
+    el['power-fill'].style.transform = 'scaleX(' + (p / 100) + ')';
+    el['power-value'].textContent = p + '%';
+  }
+
+  function setHint(text, visible) {
+    if (text) el['hint-text'].textContent = text;
+    el.hint.classList.toggle('is-dim', !visible);
+  }
+
+  /** 屏幕中上方的事件提示 */
+  function toast(title, sub, tone, duration) {
+    window.clearTimeout(toastTimer);
+    el.toast.textContent = '';
+    el.toast.appendChild(document.createTextNode(title));
+    if (sub) {
+      const small = document.createElement('small');
+      small.textContent = sub;
+      el.toast.appendChild(small);
+    }
+    el.toast.setAttribute('data-tone', tone || 'info');
+    el.toast.classList.add('is-on');
+    toastTimer = window.setTimeout(function () { el.toast.classList.remove('is-on'); }, duration || 2200);
+  }
+
+  function hideToast() {
+    window.clearTimeout(toastTimer);
+    el.toast.classList.remove('is-on');
+  }
+
+  /** 全屏闪光 */
+  function flash(color) {
+    el.flash.style.background = color;
+    el.flash.classList.remove('is-on');
+    void el.flash.offsetWidth;
+    el.flash.classList.add('is-on');
+  }
+
+  function fade(on) { el.fade.classList.toggle('is-on', on); }
+
+  /** 蓄力橡皮筋：data = { sx, sy, cx, cy, power }，传 null 隐藏 */
+  function setAimOverlay(data) {
+    if (!data) {
+      el['aim-overlay'].classList.remove('is-on');
+      return;
+    }
+    const lines = [el['aim-band'], el['aim-band-shadow']];
+    for (let i = 0; i < lines.length; i++) {
+      lines[i].setAttribute('x1', data.sx); lines[i].setAttribute('y1', data.sy);
+      lines[i].setAttribute('x2', data.cx); lines[i].setAttribute('y2', data.cy);
+    }
+    const circles = [el['aim-anchor'], el['aim-knob'], el['aim-knob-core']];
+    for (let i = 0; i < circles.length; i++) {
+      const isAnchor = i === 0;
+      circles[i].setAttribute('cx', isAnchor ? data.sx : data.cx);
+      circles[i].setAttribute('cy', isAnchor ? data.sy : data.cy);
+    }
+    // 力度越大，中心颜色越"热"
+    const p = data.power;
+    el['aim-knob-core'].style.fill = p > 0.75 ? '#ff4b4b' : (p > 0.4 ? '#ff8a3d' : '#ffd23f');
+    el['aim-overlay'].classList.add('is-on');
+  }
+
+  function setViewMode(mode) {
+    el['btn-view-label'].textContent = mode === 'follow' ? '俯视' : '跟随';
+  }
+
+  function setMuted(muted) { el['btn-sound'].classList.toggle('is-muted', muted); }
+
+  /* ---------- 面板 ---------- */
+  function setScreen(name, open) { el['screen-' + name].classList.toggle('is-open', open); }
+
+  /** 单洞成绩面板 */
+  function showHolePanel(d) {
+    el['hole-kicker'].textContent = '第 ' + d.index + ' 洞 · ' + d.name + ' · 标准杆 ' + d.par;
+    el['hole-title'].textContent = d.title;
+    el['hole-strokes'].textContent = String(d.strokes);
+    el['hole-par'].textContent = String(d.par);
+    el['hole-total'].textContent = String(d.total);
+    el['btn-next'].textContent = d.isLast ? '查看总成绩' : '下一洞';
+    setScreen('hole', true);
+  }
+
+  /** 总结算面板 */
+  function showSummary(d) {
+    el['summary-title'].textContent = '总杆数 ' + d.total;
+    el['summary-rel'].textContent = d.diff === 0
+      ? '平标准杆，稳扎稳打！'
+      : (d.diff < 0 ? '低于标准杆 ' + (-d.diff) + ' 杆，漂亮！' : '高于标准杆 ' + d.diff + ' 杆，再接再厉！');
+
+    const body = el['summary-body'];
+    body.textContent = '';
+    const addRow = function (cells, className) {
+      const tr = document.createElement('tr');
+      if (className) tr.className = className;
+      for (let i = 0; i < cells.length; i++) {
+        const td = document.createElement('td');
+        if (cells[i] && cells[i].tag) {
+          const span = document.createElement('span');
+          span.className = 'tag ' + cells[i].cls;
+          span.textContent = cells[i].tag;
+          td.appendChild(span);
+        } else {
+          td.textContent = cells[i];
+        }
+        tr.appendChild(td);
+      }
+      body.appendChild(tr);
+    };
+    for (let i = 0; i < d.rows.length; i++) {
+      const r = d.rows[i];
+      const cls = r.diff < 0 ? 'is-under' : (r.diff > 0 ? 'is-over' : '');
+      addRow(['第 ' + (i + 1) + ' 洞 ' + r.name, String(r.par), String(r.strokes), { tag: r.tag, cls: cls }]);
+    }
+    const totalCls = d.diff < 0 ? 'is-under' : (d.diff > 0 ? 'is-over' : '');
+    addRow(['合计', String(d.parTotal), String(d.total), { tag: Utils.formatRelative(d.diff), cls: totalCls }], 'is-total');
+
+    el['summary-best'].textContent = d.bestText;
+    setScreen('summary', true);
+  }
+
+  /* ---------- 启动画面 ---------- */
+  function setBootStatus(text) { el['boot-status'].textContent = text; }
+
+  function bootDone() { el.boot.classList.add('is-done'); }
+
+  function bootError(message) {
+    el['boot-bar'].hidden = true;
+    el['boot-status'].textContent = '加载失败';
+    el['boot-error'].hidden = false;
+    el['boot-error'].textContent = message;
+    el['boot-retry'].hidden = false;
+  }
+
+  return {
+    init: init, bind: bind,
+    setHudVisible: setHudVisible, setHoleInfo: setHoleInfo, setStrokes: setStrokes, setDistance: setDistance,
+    setClub: setClub, setClubEnabled: setClubEnabled, setPower: setPower, setHint: setHint,
+    toast: toast, hideToast: hideToast, flash: flash, fade: fade, setAimOverlay: setAimOverlay,
+    setViewMode: setViewMode, setMuted: setMuted, setScreen: setScreen,
+    showHolePanel: showHolePanel, showSummary: showSummary,
+    setBootStatus: setBootStatus, bootDone: bootDone, bootError: bootError
+  };
+})();
+
+/* =========================================================
+ * 12. AudioManager —— Web Audio 合成音效（不加载任何音频文件）
+ *     浏览器要求用户手势后才能发声，因此首次触摸 / 点击时调用 unlock()。
+ * ========================================================= */
+const AudioManager = (() => {
+  let ctx = null, master = null, noiseBuffer = null;
+  let muted = false;
+
+  function ensure() {
+    if (ctx) return true;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    try {
+      ctx = new AC();
+    } catch (err) {
+      ctx = null;
+      return false;
+    }
+    master = ctx.createGain();
+    master.gain.value = muted ? 0 : 0.55;
+    master.connect(ctx.destination);
+
+    // 1 秒白噪声，供挥杆 / 沙坑 / 水花等音效复用
+    noiseBuffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    return true;
+  }
+
+  /** 在用户手势（touchstart / click）中调用：创建并恢复 AudioContext */
+  function unlock() {
+    if (!ensure()) return;
+    if (ctx.state === 'suspended') ctx.resume().catch(function () {});
+  }
+
+  /** 一个带包络的振荡器音 */
+  function tone(o) {
+    const t0 = ctx.currentTime + (o.delay || 0);
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = o.type || 'sine';
+    osc.frequency.setValueAtTime(o.freq, t0);
+    if (o.to) osc.frequency.exponentialRampToValueAtTime(o.to, t0 + o.dur);
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(o.gain || 0.3, t0 + (o.attack || 0.008));
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
+    osc.connect(gain);
+    gain.connect(master);
+    osc.start(t0);
+    osc.stop(t0 + o.dur + 0.03);
+  }
+
+  /** 一段经过滤波的噪声 */
+  function noise(o) {
+    const t0 = ctx.currentTime + (o.delay || 0);
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = o.type || 'lowpass';
+    filter.frequency.setValueAtTime(o.freq || 1200, t0);
+    if (o.to) filter.frequency.exponentialRampToValueAtTime(o.to, t0 + o.dur);
+    filter.Q.value = o.q || 0.8;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(o.gain || 0.3, t0 + (o.attack || 0.005));
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    src.start(t0, Math.random() * 0.5);
+    src.stop(t0 + o.dur + 0.03);
+  }
+
+  const SOUNDS = {
+    swing(p) { noise({ type: 'bandpass', freq: 500, to: 2200, dur: 0.2, gain: 0.1 + 0.14 * (p || 0.5), q: 1.2 }); },
+    hit(p) {
+      const k = 0.5 + 0.5 * (p || 0.5);
+      tone({ type: 'triangle', freq: 210, to: 70, dur: 0.14, gain: 0.5 * k });
+      noise({ type: 'highpass', freq: 1800, dur: 0.05, gain: 0.25 * k });
+    },
+    putt() {
+      tone({ type: 'sine', freq: 340, to: 170, dur: 0.08, gain: 0.3 });
+      noise({ type: 'highpass', freq: 2500, dur: 0.03, gain: 0.12 });
+    },
+    bounce(p) { tone({ type: 'sine', freq: 150, to: 70, dur: 0.09, gain: 0.35 * Utils.clamp((p || 2) / 12, 0.08, 1) }); },
+    sand() { noise({ type: 'lowpass', freq: 1400, to: 400, dur: 0.28, gain: 0.4 }); },
+    tree() {
+      noise({ type: 'bandpass', freq: 2600, to: 900, dur: 0.16, gain: 0.22, q: 0.9 });
+      tone({ type: 'sine', freq: 180, to: 110, dur: 0.08, gain: 0.2 });
+    },
+    water() {
+      tone({ type: 'sine', freq: 620, to: 110, dur: 0.32, gain: 0.4 });
+      noise({ type: 'bandpass', freq: 1500, to: 500, dur: 0.45, gain: 0.3, q: 0.7 });
+    },
+    ob() {
+      tone({ type: 'square', freq: 330, dur: 0.16, gain: 0.12 });
+      tone({ type: 'square', freq: 247, dur: 0.26, gain: 0.12, delay: 0.17 });
+    },
+    hole() {
+      [523.25, 659.25, 783.99, 1046.5].forEach(function (f, i) {
+        tone({ type: 'triangle', freq: f, dur: 0.32, gain: 0.3, delay: i * 0.09 });
+      });
+      noise({ type: 'highpass', freq: 5000, dur: 0.25, gain: 0.08, delay: 0.3 });
+    },
+    ui() { tone({ type: 'sine', freq: 880, to: 1180, dur: 0.06, gain: 0.14 }); },
+    fanfare() {
+      [523.25, 659.25, 783.99, 659.25, 1046.5].forEach(function (f, i) {
+        tone({ type: 'triangle', freq: f, dur: i === 4 ? 0.6 : 0.18, gain: 0.28, delay: i * 0.14 });
+      });
+    }
+  };
+
+  /** 播放一个音效；intensity 为 0~1 的强度参数（可选） */
+  function play(name, intensity) {
+    if (muted || !ensure() || ctx.state !== 'running') return;
+    const fn = SOUNDS[name];
+    if (!fn) return;
+    try { fn(intensity); } catch (err) { /* 音效失败不应影响游戏 */ }
+  }
+
+  function setMuted(next) {
+    muted = !!next;
+    if (master) master.gain.value = muted ? 0 : 0.55;
+  }
+
+  return {
+    unlock: unlock, play: play, setMuted: setMuted,
+    get muted() { return muted; }
+  };
+})();
+/* =========================================================
+ * 13. Game —— 主循环与流程调度
+ *     把状态机、物理、相机、输入、UI、音效串起来：
+ *       · 每帧：累加器驱动的固定步长物理 → 插值 → 相机 / 特效 / HUD
+ *       · 所有流程切换都通过 GameState.go()，状态变化时同步 UI
+ * ========================================================= */
+const Game = (() => {
+  const S = GameState.S;
+  const P = Config.PHYSICS;
+
+  let course = null;
+  let holeIndex = 0;
+  let strokes = 0;                        // 本洞已用杆数（含罚杆）
+  let scores = [];                        // 已完成球洞：[{ name, par, strokes, holed }]
+  let clubId = 'driver';
+  let time = 0;
+  let accumulator = 0;                    // 物理时间累加器
+  let paused = false;
+  let lastFrameTime = 0;
+  let ballHidden = false;
+  let holeAnim = null;                    // 进洞动画
+  let bestTotal = null;                   // 个人最佳总杆数
+  let previewDirty = false;
+  const timers = [];                      // 延时动作：随暂停冻结，随切洞 / 重开清空
+  let timerGeneration = 0;
+
+  const aim = { active: false, baseYaw: 0, yaw: 0, power: 0, sx: 0, sy: 0, cx: 0, cy: 0 };
+  let ballPos = null, holePos = null, rollAxis = null;   // 延迟到 init() 中创建
+  const cameraCtx = { state: '', ball: null, hole: null, course: null, groundY: 0, vx: 0, vz: 0 };
+
+  /* ---------- 小工具 ---------- */
+  function getClub() {
+    for (let i = 0; i < Config.CLUBS.length; i++) if (Config.CLUBS[i].id === clubId) return Config.CLUBS[i];
+    return Config.CLUBS[0];
+  }
+
+  function completedTotal() {
+    let total = 0;
+    for (let i = 0; i < scores.length; i++) if (scores[i]) total += scores[i].strokes;
+    return total;
+  }
+
+  function totalStrokes() {
+    return completedTotal() + (scores[holeIndex] ? 0 : strokes);
+  }
+
+  /** 球下方的地面高度（落水区域取水面） */
+  function groundHeightAt(x, z) {
+    const h = course.heightAt(x, z);
+    return course.surfaceAt(x, z) === 'water' ? Math.max(h, course.waterLevel) : h;
+  }
+
+  /** 延时执行；与游戏时间同步，暂停时不会流逝 */
+  function after(seconds, fn) { timers.push({ t: seconds, fn: fn }); }
+
+  function runTimers(dt) {
+    for (let i = 0; i < timers.length; ) {
+      const timer = timers[i];
+      timer.t -= dt;
+      if (timer.t > 0) { i++; continue; }
+      timers.splice(i, 1);
+      const generation = timerGeneration;
+      timer.fn();
+      if (generation !== timerGeneration) return;   // 回调里重置了流程，剩余定时器作废
+    }
+  }
+
+  function clearTimers() {
+    timers.length = 0;
+    timerGeneration++;
+  }
+
+  function isPlaying() {
+    return GameState.isAny(S.AIMING, S.CHARGING, S.BALL_FLYING, S.BALL_ROLLING, S.PENALTY, S.HOLED);
+  }
+
+  function scoreTitle(n, par, holed) {
+    if (!holed) return '杆数用尽';
+    if (n === 1) return '一杆进洞！';
+    const diff = n - par;
+    if (diff <= -3) return Config.SCORE_TITLES['-3'];
+    if (diff >= 4) return '+' + diff + ' 杆';
+    return Config.SCORE_TITLES[String(diff)];
+  }
+
+  function scoreTag(n, par, holed) {
+    if (!holed) return '未进洞';
+    if (n === 1) return '一杆进洞';
+    const diff = n - par;
+    if (diff <= -3) return Config.SCORE_TAGS['-3'];
+    if (diff >= 4) return '+' + diff;
+    return Config.SCORE_TAGS[String(diff)];
+  }
+
+  function loadBest() {
+    try {
+      const raw = window.localStorage.getItem(Config.RULES.bestStorageKey);
+      const n = parseInt(raw, 10);
+      if (n > 0) bestTotal = n;
+    } catch (err) { /* 隐私模式等场景下 localStorage 不可用，忽略 */ }
+  }
+
+  function saveBest(total) {
+    try { window.localStorage.setItem(Config.RULES.bestStorageKey, String(total)); } catch (err) { /* 忽略 */ }
+  }
+
+  /* =========================================================
+   * 初始化
+   * ========================================================= */
+  function init() {
+    ballPos = new THREE.Vector3();
+    holePos = new THREE.Vector3();
+    rollAxis = new THREE.Vector3();
+    cameraCtx.ball = ballPos;
+    cameraCtx.hole = holePos;
+
+    const canvas = document.getElementById('scene');
+    SceneManager.init(canvas);
+    Effects.init(SceneManager.scene);
+    Effects.resize(SceneManager.renderer.domElement.height, SceneManager.camera.fov);
+    AimGuide.init(SceneManager.scene);
+    CameraController.init(SceneManager.camera);
+
+    UIManager.bind({
+      onStart: startGame,
+      onNext: nextHole,
+      onRestart: restart,
+      onResume: function () { setPaused(false); },
+      onPause: function () { setPaused(true); },
+      onHelp: function () { UIManager.setScreen('help', true); },
+      onHelpClose: function () { UIManager.setScreen('help', false); },
+      onClub: selectClub,
+      onToggleView: toggleView,
+      onToggleSound: toggleSound
+    });
+
+    InputController.init(canvas, {
+      canAim: function () { return !paused && GameState.is(S.AIMING); },
+      canLook: function () { return !paused && GameState.is(S.AIMING); },
+      onAimStart: aimStart,
+      onAimMove: aimMove,
+      onAimEnd: aimEnd,
+      onAimCancel: aimCancel,
+      onLook: function (dx, dy) { CameraController.rotate(dx, dy); },
+      onKey: onKey
+    });
+
+    GameState.onChange(onStateChange);
+    loadBest();
+    loadHole(0);
+    GameState.go(S.MENU);
+    UIManager.setScreen('start', true);
+
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) setPaused(true);       // 切到后台自动暂停
+    });
+
+    lastFrameTime = performance.now();
+    requestAnimationFrame(frame);
+  }
+
+  function onResize() {
+    InputController.cancelAll();                  // 坐标基准变了，先结束进行中的手势
+    SceneManager.resize();
+  }
+
+  function onStateChange(next) {
+    UIManager.setClubEnabled(next === S.AIMING || next === S.CHARGING);
+    if (next !== S.CHARGING) UIManager.setAimOverlay(null);
+  }
+
+  /* =========================================================
+   * 主循环：requestAnimationFrame + delta time
+   * ========================================================= */
+  function frame(now) {
+    requestAnimationFrame(frame);
+    // 限制单帧时间增量：卡顿或切回前台时不会让物理"瞬移"
+    const dt = Math.min(Math.max((now - lastFrameTime) / 1000, 0), P.maxFrameDelta);
+    lastFrameTime = now;
+    if (paused) return;
+    update(dt);
+    SceneManager.render();
+  }
+
+  function update(dt) {
+    time += dt;
+    runTimers(dt);
+
+    // 键盘转向（仅瞄准阶段）
+    const turn = InputController.getTurnAxis();
+    if (turn !== 0 && GameState.is(S.AIMING)) {
+      CameraController.rotateByAngle(turn * Config.INPUT.keyboardTurnSpeed * dt);
+    }
+
+    // 物理：固定步长 + 累加器，与渲染帧率解耦
+    if (GameState.isAny(S.BALL_FLYING, S.BALL_ROLLING)) {
+      accumulator += dt;
+      let steps = 0;
+      while (accumulator >= P.fixedTimeStep && steps < 12) {
+        BallPhysics.step(P.fixedTimeStep);
+        accumulator -= P.fixedTimeStep;
+        steps++;
+        handlePhysicsEvents();
+        if (!GameState.isAny(S.BALL_FLYING, S.BALL_ROLLING)) { accumulator = 0; break; }
+        syncBallState();
+      }
+      if (steps >= 12) accumulator = 0;
+    }
+
+    // 渲染插值：当前帧落在上一步与这一步之间
+    const alpha = Utils.clamp(accumulator / P.fixedTimeStep, 0, 1);
+    BallPhysics.getRenderPosition(alpha, ballPos);
+
+    updateBallView(dt);
+    updateAim();
+
+    cameraCtx.state = GameState.current;
+    cameraCtx.course = course;
+    cameraCtx.groundY = groundHeightAt(ballPos.x, ballPos.z);
+    cameraCtx.vx = BallPhysics.ball.vx;
+    cameraCtx.vz = BallPhysics.ball.vz;
+    CameraController.update(dt, cameraCtx);
+
+    const topView = CameraController.mode === 'top' && GameState.current !== S.MENU;
+    AimGuide.setTopMarkers(topView, ballPos, holePos, CameraController.topHeight);
+    AimGuide.update(dt, time, Utils.clamp(CameraController.heightAboveFocus / 45, 1, 5));
+
+    Effects.update(dt);
+    course.update(dt, time);
+    SceneManager.update(dt);
+    UIManager.setDistance(BallPhysics.distanceToHole());
+  }
+
+  /* ---------- 球的表现：位置、滚动旋转、贴地阴影 ---------- */
+  function updateBallView(dt) {
+    const mesh = SceneManager.ballMesh;
+    const shadow = SceneManager.ballShadow;
+    const R = P.ballRadius;
+
+    if (holeAnim) {                               // 进洞：滑向洞心并下沉
+      holeAnim.t += dt;
+      const k = Math.min(1, holeAnim.t / 0.55);
+      const eased = k * k * (3 - 2 * k);
+      ballPos.set(
+        Utils.lerp(holeAnim.fromX, course.hole.x, eased),
+        Utils.lerp(holeAnim.fromY, course.hole.y - R * 1.7, eased),
+        Utils.lerp(holeAnim.fromZ, course.hole.z, eased)
+      );
+      mesh.scale.setScalar(1 - 0.3 * eased);
+      if (k >= 1) { holeAnim = null; ballHidden = true; }
+    }
+
+    if (ballHidden) {
+      SceneManager.setBallVisible(false);
+      return;
+    }
+    SceneManager.setBallVisible(true);
+    mesh.position.copy(ballPos);
+
+    // 滚动旋转：角速度 = 速度 / 半径，转轴 = 运动方向 × 竖直方向
+    const vx = BallPhysics.ball.vx, vz = BallPhysics.ball.vz;
+    const speed = Math.hypot(vx, vz);
+    if (speed > 0.05) {
+      rollAxis.set(vz, 0, -vx).normalize();
+      mesh.rotateOnWorldAxis(rollAxis, (speed * dt) / R);
+    }
+
+    // 阴影：球越高，影子越大越淡
+    const ground = groundHeightAt(ballPos.x, ballPos.z);
+    const altitude = Math.max(0, ballPos.y - R - ground);
+    shadow.position.set(ballPos.x, ground + 0.05, ballPos.z);
+    shadow.scale.setScalar(R * (1.35 + altitude * 0.07));
+    shadow.material.opacity = Utils.clamp(0.5 - altitude * 0.014, 0.12, 0.5);
+  }
+
+  /* ---------- 瞄准预览 ---------- */
+  function updateAim() {
+    const st = GameState.current;
+    if (st === S.AIMING) {
+      AimGuide.showDirection(ballPos, CameraController.baseYaw);
+      return;
+    }
+    if (st !== S.CHARGING || !aim.active || !previewDirty) return;
+    previewDirty = false;
+    const club = getClub();
+    const preview = BallPhysics.simulate(aim.yaw, aim.power, club);
+    AimGuide.showPreview(ballPos, aim.yaw, preview, club);
+  }
+
+  /* =========================================================
+   * 流程：开局 / 切洞 / 每一杆
+   * ========================================================= */
+
+  /** 生成并切换到第 index 个球洞，球放到发球台 */
+  function loadHole(index) {
+    holeIndex = index;
+    strokes = 0;
+    clearTimers();
+    accumulator = 0;
+    holeAnim = null;
+    ballHidden = false;
+
+    if (course) course.dispose();
+    course = CourseBuilder.build(Config.HOLES[index], index);
+    SceneManager.setCourse(course);
+    BallPhysics.setCourse(course);
+    AimGuide.setCourse(course);
+    BallPhysics.place(course.tee.x, course.tee.z);
+    SceneManager.ballMesh.scale.setScalar(1);
+
+    holePos.set(course.hole.x, course.hole.y, course.hole.z);
+    CameraController.alignTo(Utils.yawTo(course.hole.x - course.tee.x, course.hole.z - course.tee.z), true);
+    CameraController.snap();
+
+    UIManager.setHoleInfo(index + 1, course.def.par);
+    UIManager.setStrokes(0, totalStrokes());
+    UIManager.setPower(0);
+  }
+
+  function startGame() {
+    AudioManager.unlock();
+    scores = [];
+    UIManager.setScreen('start', false);
+    UIManager.setHudVisible(true);
+    loadHole(0);
+    beginTurn();
+    UIManager.toast('第 1 洞', course.def.name + ' · 标准杆 ' + course.def.par, 'info', 2400);
+  }
+
+  function restart() {
+    InputController.cancelAll();
+    paused = false;
+    UIManager.setScreen('summary', false);
+    UIManager.setScreen('pause', false);
+    UIManager.setScreen('help', false);
+    UIManager.setScreen('hole', false);
+    UIManager.setScreen('start', false);
+    UIManager.hideToast();
+    UIManager.setHudVisible(true);
+    scores = [];
+    GameState.force(S.NEXT_HOLE);                 // 跳出当前流程
+    loadHole(0);                                  // loadHole 内部会清空定时器
+    beginTurn();
+    UIManager.toast('第 1 洞', course.def.name + ' · 标准杆 ' + course.def.par, 'info', 2400);
+  }
+
+  /** 根据距离和地面推荐球杆 */
+  function suggestClub(distance, surface) {
+    if (surface === 'green') return 'putter';
+    const iron = Config.CLUBS[1];
+    const carry = (iron.maxSpeed * iron.maxSpeed * Math.sin(2 * iron.loftDeg * Utils.DEG)) / P.gravity * 0.92;
+    return distance <= carry ? 'iron' : 'driver';
+  }
+
+  /** 球停稳后进入下一杆：相机回到球后方并朝向球洞 */
+  function beginTurn() {
+    const b = BallPhysics.ball;
+    const distance = BallPhysics.distanceToHole();
+    const surface = course.surfaceAt(b.x, b.z);
+
+    clubId = suggestClub(distance, surface);
+    UIManager.setClub(clubId);
+    UIManager.setPower(0);
+    UIManager.setHint('上半屏拖动转视角 · 下半屏按住下拉蓄力', true);
+
+    aim.active = false;
+    aim.power = 0;
+    AimGuide.hide();
+    SceneManager.ballMesh.scale.setScalar(1);
+    ballHidden = false;
+
+    // 球离洞很近时收起旗杆，避免挡住视线
+    course.setFlagVisible(!(surface === 'green' && distance < 4.5));
+    CameraController.alignTo(Utils.yawTo(course.hole.x - b.x, course.hole.z - b.z), false);
+    GameState.go(S.AIMING);
+  }
+
+  function selectClub(id) {
+    if (paused || !GameState.isAny(S.AIMING, S.CHARGING) || id === clubId) return;
+    clubId = id;
+    UIManager.setClub(clubId);
+    AudioManager.play('ui');
+    previewDirty = true;
+  }
+
+  function toggleView() {
+    UIManager.setViewMode(CameraController.toggleMode());
+    AudioManager.play('ui');
+  }
+
+  function toggleSound() {
+    AudioManager.unlock();
+    AudioManager.setMuted(!AudioManager.muted);
+    UIManager.setMuted(AudioManager.muted);
+    AudioManager.play('ui');
+  }
+
+  function onKey(action, arg) {
+    if (action === 'pause') {
+      if (paused) setPaused(false); else setPaused(true);
+      return;
+    }
+    if (paused) return;
+    if (action === 'sound') toggleSound();
+    else if (action === 'view') toggleView();
+    else if (action === 'club') selectClub(arg);
+  }
+
+  function setPaused(flag) {
+    if (paused === flag) return;
+    if (flag && !isPlaying()) return;              // 菜单 / 结算界面不暂停
+    paused = flag;
+    InputController.cancelAll();
+    UIManager.setScreen('pause', flag);
+    UIManager.setScreen('help', false);
+    if (!flag) lastFrameTime = performance.now();
+  }
+
+  /* ---------- 击球手势 ---------- */
+  function aimStart(x, y) {
+    aim.active = true;
+    aim.sx = aim.cx = x;
+    aim.sy = aim.cy = y;
+    aim.baseYaw = CameraController.baseYaw;        // 蓄力期间相机不转，基准方向固定
+    aim.yaw = aim.baseYaw;
+    aim.power = 0;
+    previewDirty = true;
+    AudioManager.unlock();
+    GameState.go(S.CHARGING);
+    UIManager.setHint('', false);
+    UIManager.setAimOverlay({ sx: x, sy: y, cx: x, cy: y, power: 0 });
+  }
+
+  function aimMove(x, y) {
+    if (!aim.active) return;
+    aim.cx = x;
+    aim.cy = y;
+    const dx = x - aim.sx, dy = y - aim.sy;
+    const length = Math.hypot(dx, dy);
+    aim.power = Utils.clamp(length / InputController.maxPullPx(), 0, 1);
+    // 击球方向 = 拖动方向的反方向（弹弓手感）；拖动太短时不做方向修正
+    aim.yaw = aim.baseYaw + (length > 8 ? Math.atan2(-dx, dy) : 0);
+    previewDirty = true;
+    UIManager.setPower(aim.power);
+    UIManager.setAimOverlay({ sx: aim.sx, sy: aim.sy, cx: x, cy: y, power: aim.power });
+  }
+
+  function aimEnd() {
+    if (!aim.active) return;
+    aim.active = false;
+    UIManager.setAimOverlay(null);
+    if (aim.power < Config.INPUT.minPullRatio) {  // 拉得太短：视为取消
+      AimGuide.hide();
+      UIManager.setPower(0);
+      UIManager.setHint('拉得太短，已取消 · 按住下拉蓄力', true);
+      GameState.go(S.AIMING);
+      return;
+    }
+    hit();
+  }
+
+  function aimCancel() {
+    if (!aim.active) return;
+    aim.active = false;
+    aim.power = 0;                                // 与 HUD 保持一致，避免残留上一杆的力度
+    UIManager.setAimOverlay(null);
+    UIManager.setPower(0);
+    AimGuide.hide();
+    if (GameState.is(S.CHARGING)) {
+      GameState.go(S.AIMING);
+      UIManager.setHint('已取消 · 按住下拉蓄力', true);
+    }
+  }
+
+  /** 挥杆：计杆、给球初速度、进入飞行 / 滚动状态 */
+  function hit() {
+    const club = getClub();
+    strokes++;
+    UIManager.setStrokes(strokes, totalStrokes());
+    UIManager.setHint('', false);
+
+    BallPhysics.hit(aim.yaw, aim.power, club);
+    accumulator = 0;
+    AimGuide.hide();
+
+    const lofted = club.loftDeg > 0;
+    AudioManager.play('swing', aim.power);
+    AudioManager.play(lofted ? 'hit' : 'putt', aim.power);
+    const b = BallPhysics.ball;
+    Effects.burst({
+      x: b.x, y: b.y, z: b.z, count: 8 + Math.round(aim.power * 10),
+      colors: [0xffffff, 0xdff3ff], speed: 1.6 + aim.power * 2.4, up: 1.2, size: 0.14, life: 0.45, gravity: 5
+    });
+
+    GameState.go(lofted ? S.BALL_FLYING : S.BALL_ROLLING);
+  }
+
+  /* =========================================================
+   * 物理事件 → 反馈与流程
+   * ========================================================= */
+  function handlePhysicsEvents() {
+    const events = BallPhysics.events;
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      switch (e.type) {
+        case 'land':
+        case 'bounce':
+          onGroundHit(e);
+          break;
+        case 'tree':
+          AudioManager.play('tree');
+          Effects.burst({
+            x: e.x, y: e.y, z: e.z, count: 10, colors: [0x3f9c40, 0x6cc24a, 0x2f8f52],
+            speed: 2.6, up: 1.5, size: 0.22, life: 0.8, gravity: 6
+          });
+          break;
+        case 'lipOut':
+          UIManager.toast('涮洞而出', '力气大了一点', 'info', 1400);
+          break;
+        case 'water': onPenalty('water'); break;
+        case 'ob': onPenalty('ob'); break;
+        case 'holed': onHoled(); break;
+        case 'stopped': onBallStopped(); break;
+      }
+    }
+    events.length = 0;
+  }
+
+  /** 让游戏状态与球的物理状态保持一致（飞行 ⇄ 滚动） */
+  function syncBallState() {
+    const mode = BallPhysics.ball.mode;
+    if (GameState.is(S.BALL_FLYING) && mode === 'roll') GameState.go(S.BALL_ROLLING);
+    else if (GameState.is(S.BALL_ROLLING) && mode === 'air') GameState.go(S.BALL_FLYING);
+  }
+
+  function onGroundHit(e) {
+    const R = P.ballRadius;
+    const y = e.y - R;
+    const strength = Utils.clamp(e.speed / 18, 0.15, 1);
+    if (e.surface === 'sand') {
+      AudioManager.play('sand', strength);
+      Effects.burst({
+        x: e.x, y: y, z: e.z, count: 14 + Math.round(strength * 16),
+        colors: [0xf3dfa2, 0xe6c98a, 0xfff0c4], speed: 2.2 + strength * 2.5, up: 3 + strength * 3,
+        spread: 0.9, size: 0.2, life: 0.75, gravity: 12
+      });
+    } else {
+      if (e.speed > 2) AudioManager.play('bounce', e.speed);
+      const colors = e.surface === 'green' ? [0x8fe262, 0x6fcf55]
+        : (e.surface === 'rough' ? [0x3f9c40, 0x2d7c3a] : [0x63c44b, 0x4aab42]);
+      Effects.burst({
+        x: e.x, y: y, z: e.z, count: 6 + Math.round(strength * 10), colors: colors,
+        speed: 1.6 + strength * 2.5, up: 2 + strength * 2.5, spread: 0.8, size: 0.16, life: 0.6, gravity: 11
+      });
+    }
+    if (e.type === 'land' && e.speed > 6) {
+      Effects.ring(e.x, y + 0.08, e.z, 0xffffff, 1.6 + strength * 1.6, 0.45);
+    }
+  }
+
+  /** 落水 / 出界：罚杆并回到上一杆的位置 */
+  function onPenalty(kind) {
+    GameState.go(S.PENALTY);
+    strokes += Config.RULES.penaltyStrokes;
+    UIManager.setStrokes(strokes, totalStrokes());
+
+    const water = kind === 'water';
+    const b = BallPhysics.ball;
+    UIManager.toast(water ? '落水！' : '出界！', '罚 ' + Config.RULES.penaltyStrokes + ' 杆 · 回到原位', 'bad', 2000);
+    UIManager.flash(water ? 'rgba(90,190,255,0.55)' : 'rgba(255,95,75,0.5)');
+
+    if (water) {
+      AudioManager.play('water');
+      const y = course.waterLevel + 0.1;
+      Effects.burst({
+        x: b.x, y: y, z: b.z, count: 46, colors: [0xffffff, 0xbfe9ff, 0x6fc8ff],
+        speed: 3.4, up: 7.5, spread: 0.75, size: 0.26, life: 1.0, gravity: 13, radius: 0.5
+      });
+      Effects.ring(b.x, y - 0.04, b.z, 0xffffff, 4.2, 0.9);
+      Effects.ring(b.x, y - 0.04, b.z, 0xbfe9ff, 2.6, 0.6);
+      ballHidden = true;
+    } else {
+      AudioManager.play('ob');
+      Effects.burst({
+        x: b.x, y: b.y, z: b.z, count: 18, colors: [0xff5a4a, 0xffffff],
+        speed: 3, up: 3, size: 0.22, life: 0.7
+      });
+    }
+
+    after(1.9, function () {
+      BallPhysics.resetToLastSafe();
+      ballHidden = false;
+      if (strokes >= Config.RULES.maxStrokesPerHole) finishHole(false);
+      else beginTurn();
+    });
+  }
+
+  function onHoled() {
+    GameState.go(S.HOLED);
+    const h = course.hole;
+    UIManager.toast(scoreTitle(strokes, course.def.par, true), '第 ' + (holeIndex + 1) + ' 洞 · ' + strokes + ' 杆', 'good', 2400);
+    UIManager.flash('rgba(255,255,255,0.5)');
+    AudioManager.play('hole');
+    Effects.ring(h.x, h.y + 0.08, h.z, 0xffe45c, 5, 0.9);
+    Effects.ring(h.x, h.y + 0.08, h.z, 0xffffff, 3, 0.6);
+    Effects.burst({
+      x: h.x, y: h.y + 0.3, z: h.z, count: 70,
+      colors: [0xff4b4b, 0xffd23f, 0x4fc3ff, 0x8fe262, 0xffffff, 0xff8a3d],
+      speed: 4.5, up: 8, spread: 0.9, size: 0.26, life: 1.5, gravity: 9, drag: 0.9, radius: 0.6
+    });
+    holeAnim = { t: 0, fromX: ballPos.x, fromY: ballPos.y, fromZ: ballPos.z };
+    after(2.2, function () { finishHole(true); });
+  }
+
+  function onBallStopped() {
+    if (strokes >= Config.RULES.maxStrokesPerHole) {
+      UIManager.toast('杆数用尽', '本洞按 ' + strokes + ' 杆计', 'info', 2000);
+      finishHole(false);
+    } else {
+      beginTurn();
+    }
+  }
+
+  /** 本洞结束（进洞或达到杆数上限）：记录成绩并弹出单洞面板 */
+  function finishHole(holed) {
+    const def = course.def;
+    scores[holeIndex] = { name: def.name, par: def.par, strokes: strokes, holed: holed };
+    UIManager.setStrokes(strokes, totalStrokes());
+    UIManager.setHint('', false);
+    aim.power = 0;                                  // 本洞结束，力度条归零，避免残留上一杆的力度
+    UIManager.setPower(0);
+    GameState.go(S.HOLE_SUMMARY);
+    UIManager.showHolePanel({
+      index: holeIndex + 1, name: def.name, par: def.par, strokes: strokes,
+      title: scoreTitle(strokes, def.par, holed),
+      total: totalStrokes(),
+      isLast: holeIndex === Config.HOLES.length - 1
+    });
+  }
+
+  /** 进入下一洞；最后一洞则进入总结算 */
+  function nextHole() {
+    if (!GameState.is(S.HOLE_SUMMARY)) return;
+    GameState.go(S.NEXT_HOLE);
+    UIManager.setScreen('hole', false);
+    if (holeIndex >= Config.HOLES.length - 1) {
+      gameOver();
+      return;
+    }
+    UIManager.fade(true);
+    after(0.3, function () {
+      loadHole(holeIndex + 1);
+      beginTurn();
+      UIManager.fade(false);
+      UIManager.toast('第 ' + (holeIndex + 1) + ' 洞', course.def.name + ' · 标准杆 ' + course.def.par, 'info', 2400);
+    });
+  }
+
+  function gameOver() {
+    GameState.go(S.GAME_OVER);
+    const rows = [];
+    let total = 0, parTotal = 0;
+    for (let i = 0; i < scores.length; i++) {
+      const s = scores[i];
+      total += s.strokes;
+      parTotal += s.par;
+      rows.push({
+        name: s.name, par: s.par, strokes: s.strokes, diff: s.strokes - s.par,
+        tag: scoreTag(s.strokes, s.par, s.holed)
+      });
+    }
+    const diff = total - parTotal;
+    let bestText;
+    if (bestTotal === null || total < bestTotal) {
+      bestTotal = total;
+      saveBest(total);
+      bestText = '刷新个人最佳！';
+    } else {
+      bestText = '个人最佳：' + bestTotal + ' 杆';
+    }
+    UIManager.showSummary({ rows: rows, total: total, parTotal: parTotal, diff: diff, bestText: bestText });
+    AudioManager.play('fanfare');
+  }
+
+  /** 供调试 / 自动化测试读取的状态快照 */
+  function getSnapshot() {
+    const b = BallPhysics.ball;
+    return {
+      state: GameState.current, hole: holeIndex + 1, par: course.def.par, strokes: strokes,
+      total: totalStrokes(), club: clubId, power: aim.power, distance: BallPhysics.distanceToHole(),
+      ball: { x: b.x, y: b.y, z: b.z, mode: b.mode },
+      view: CameraController.mode, paused: paused
+    };
+  }
+
+  return {
+    init: init,
+    getSnapshot: getSnapshot,
+    // 以下为内部函数，仅供调试 / 自动化测试使用
+    _debug: {
+      aim: aim, aimStart: aimStart, aimMove: aimMove, aimEnd: aimEnd, hit: hit,
+      loadHole: loadHole, beginTurn: beginTurn, selectClub: selectClub, setPaused: setPaused,
+      get course() { return course; }
+    }
+  };
+})();
+
+/* =========================================================
+ * 14. 启动
+ * ========================================================= */
+async function boot() {
+  UIManager.init();
+  try {
+    UIManager.setBootStatus('正在加载 3D 引擎…');
+    THREE = await loadThree();
+    UIManager.setBootStatus('正在生成球场…');
+    // 先让浏览器把提示画出来，再做同步的初始化
+    await new Promise(function (resolve) {
+      requestAnimationFrame(function () { window.setTimeout(resolve, 0); });
+    });
+    Game.init();
+    UIManager.bootDone();
+  } catch (err) {
+    console.error(err);
+    UIManager.bootError(err && err.message ? err.message : String(err));
+  }
+}
+
+// 暴露模块引用，方便在控制台里调参、调试
+window.SunnyGolf = {
+  Config: Config, Utils: Utils, GameState: GameState, Game: Game,
+  CourseBuilder: CourseBuilder, SceneManager: SceneManager, BallPhysics: BallPhysics,
+  CameraController: CameraController, InputController: InputController,
+  UIManager: UIManager, AudioManager: AudioManager, Effects: Effects, AimGuide: AimGuide
+};
+
+boot();
+
+})();
+</script>
+</body>
+</html>

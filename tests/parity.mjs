@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
-const legacy = pathToFileURL(join(root, process.env.LEGACY_HTML || "golf.html")).href;
+const legacy = pathToFileURL(join(root, process.env.LEGACY_HTML || "legacy/golf.html")).href;
 const next = pathToFileURL(join(root, "public", "index.html")).href;
 
 const browser = await chromium.launch();
