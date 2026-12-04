@@ -1,21 +1,59 @@
+import { DEG } from "@sunny-golf/core";
 import * as THREE from "three";
-import { Utils } from "./utils.js";
 
 /* =========================================================
  * 7. Effects —— 粒子与扩散光环（击球 / 落地 / 沙坑 / 落水 / 进洞）
  * ========================================================= */
 
+/** 一次粒子发射的参数 */
+export interface BurstOptions {
+  x: number;
+  y: number;
+  z: number;
+  count?: number;
+  colors?: number[];
+  color?: number;
+  speed?: number;
+  up?: number;
+  spread?: number;
+  size?: number;
+  life?: number;
+  gravity?: number;
+  drag?: number;
+  radius?: number;
+  vx?: number;
+  vz?: number;
+}
+
+/** 光环对象池中的一环 */
+interface Ring {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  t: number;
+  dur: number;
+  max: number;
+}
+
 export const Effects = (() => {
   const MAX = 480;
-  let points = null,
-    geometry = null,
-    material = null;
-  let pos, col, size, alpha, vel, life, maxLife, grav, drag, baseSize;
+  let points: THREE.Points | null = null;
+  let geometry!: THREE.BufferGeometry;
+  let material!: THREE.ShaderMaterial;
+  let pos!: Float32Array;
+  let col!: Float32Array;
+  let size!: Float32Array;
+  let alpha!: Float32Array;
+  let vel!: Float32Array;
+  let life!: Float32Array;
+  let maxLife!: Float32Array;
+  let grav!: Float32Array;
+  let drag!: Float32Array;
+  let baseSize!: Float32Array;
   let cursor = 0;
-  let color = null; // 延迟到 init() 中创建
-  const rings = [];
+  let color!: THREE.Color; // 延迟到 init() 中创建
+  const rings: Ring[] = [];
 
-  function init(scene) {
+  function init(scene: THREE.Scene): void {
     color = new THREE.Color();
     pos = new Float32Array(MAX * 3);
     col = new Float32Array(MAX * 3);
@@ -90,16 +128,16 @@ export const Effects = (() => {
   }
 
   /** 让粒子的大小以"世界单位"解释：uScale = 画布像素高度 / (2·tan(fov/2)) */
-  function resize(pixelHeight, fovDeg) {
+  function resize(pixelHeight: number, fovDeg: number): void {
     if (!material) return;
-    material.uniforms.uScale.value = pixelHeight / (2 * Math.tan((fovDeg * Utils.DEG) / 2));
+    material.uniforms.uScale.value = pixelHeight / (2 * Math.tan((fovDeg * DEG) / 2));
   }
 
   /**
    * 发射一批粒子。
    * o: { x, y, z, count, colors[], speed, up, spread, size, life, gravity, drag, radius }
    */
-  function burst(o) {
+  function burst(o: BurstOptions): void {
     if (!points) return;
     const count = o.count || 12;
     const colors = o.colors || [o.color || 0xffffff];
@@ -133,7 +171,14 @@ export const Effects = (() => {
   }
 
   /** 在地面上放一个向外扩散的光环 */
-  function ring(x, y, z, hex, maxScale, duration) {
+  function ring(
+    x: number,
+    y: number,
+    z: number,
+    hex: number,
+    maxScale?: number,
+    duration?: number,
+  ): void {
     for (let i = 0; i < rings.length; i++) {
       const r = rings[i];
       if (r.t > 0) continue;
@@ -147,7 +192,7 @@ export const Effects = (() => {
     }
   }
 
-  function update(dt) {
+  function update(dt: number): void {
     if (!points) return;
     for (let i = 0; i < MAX; i++) {
       if (life[i] <= 0) continue;

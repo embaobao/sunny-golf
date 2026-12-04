@@ -1,6 +1,6 @@
+import { type Club, type CourseModel, clamp, type Preview } from "@sunny-golf/core";
 import * as THREE from "three";
-import { Config } from "./config.js";
-import { Utils } from "./utils.js";
+import { Config } from "./config";
 
 /* =========================================================
  * 8. AimGuide —— 瞄准辅助
@@ -12,17 +12,26 @@ import { Utils } from "./utils.js";
 export const AimGuide = (() => {
   const PV = Config.PREVIEW;
   const R = Config.PHYSICS.ballRadius;
-  let course = null;
-  let dirMesh, arcMesh, rollMesh, landingRing, landingDot, restRing, ballMarker, holeMarker;
-  let dummy = null,
-    origin = null; // 延迟到 init() 中创建
+  let course!: CourseModel;
+  let dirMesh!: THREE.InstancedMesh;
+  let arcMesh!: THREE.InstancedMesh;
+  let rollMesh!: THREE.InstancedMesh;
+  let landingRing!: THREE.Mesh;
+  let landingDot!: THREE.Mesh;
+  let restRing!: THREE.Mesh;
+  let ballMarker!: THREE.Mesh;
+  let holeMarker!: THREE.Mesh;
+  let landingRingMat!: THREE.MeshBasicMaterial;
+  let landingDotMat!: THREE.MeshBasicMaterial;
+  let dummy!: THREE.Object3D;
+  let origin!: THREE.Vector3; // 延迟到 init() 中创建
   let yaw = 0;
   let dirPhase = 0;
-  let pv = null; // 当前预览数据（BallPhysics.preview）
+  let pv: Preview | null = null; // 当前预览数据（BallPhysics.preview）
   let isPutter = false;
   let topMarkersOn = false;
-  let topBall = null,
-    topHole = null; // 延迟到 init() 中创建
+  let topBall!: THREE.Vector3;
+  let topHole!: THREE.Vector3; // 延迟到 init() 中创建
   let topScale = 1;
 
   const DECAL = {
@@ -33,7 +42,7 @@ export const AimGuide = (() => {
     polygonOffsetUnits: -4,
   };
 
-  function init(scene) {
+  function init(scene: THREE.Scene): void {
     dummy = new THREE.Object3D();
     origin = new THREE.Vector3();
     topBall = new THREE.Vector3();
@@ -59,17 +68,17 @@ export const AimGuide = (() => {
 
     const ringGeo = new THREE.RingGeometry(0.8, 1, 48);
     ringGeo.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial(
+    landingRingMat = new THREE.MeshBasicMaterial(
       Object.assign({ color: 0xffe45c, opacity: 0.98, side: THREE.DoubleSide }, DECAL),
     );
-    landingRing = new THREE.Mesh(ringGeo, ringMat);
+    landingRing = new THREE.Mesh(ringGeo, landingRingMat);
 
     const dotGeo = new THREE.CircleGeometry(0.24, 20);
     dotGeo.rotateX(-Math.PI / 2);
-    landingDot = new THREE.Mesh(
-      dotGeo,
-      new THREE.MeshBasicMaterial(Object.assign({ color: 0xffe45c, opacity: 0.95 }, DECAL)),
+    landingDotMat = new THREE.MeshBasicMaterial(
+      Object.assign({ color: 0xffe45c, opacity: 0.95 }, DECAL),
     );
+    landingDot = new THREE.Mesh(dotGeo, landingDotMat);
 
     const restGeo = new THREE.RingGeometry(0.36, 0.52, 32);
     restGeo.rotateX(-Math.PI / 2);
@@ -118,12 +127,12 @@ export const AimGuide = (() => {
     holeMarker.renderOrder = 7;
   }
 
-  function setCourse(c) {
+  function setCourse(c: CourseModel): void {
     course = c;
   }
 
   /** 只显示方向指示线（瞄准阶段、尚未蓄力） */
-  function showDirection(ballPos, dirYaw) {
+  function showDirection(ballPos: THREE.Vector3, dirYaw: number): void {
     origin.copy(ballPos);
     yaw = dirYaw;
     pv = null;
@@ -131,7 +140,12 @@ export const AimGuide = (() => {
   }
 
   /** 显示方向线 + 弹道预览 + 落点（蓄力阶段） */
-  function showPreview(ballPos, dirYaw, previewData, club) {
+  function showPreview(
+    ballPos: THREE.Vector3,
+    dirYaw: number,
+    previewData: Preview,
+    club: Club,
+  ): void {
     origin.copy(ballPos);
     yaw = dirYaw;
     pv = previewData;
@@ -139,20 +153,25 @@ export const AimGuide = (() => {
     dirMesh.visible = true;
   }
 
-  function hide() {
+  function hide(): void {
     pv = null;
     dirMesh.visible = arcMesh.visible = rollMesh.visible = false;
     landingRing.visible = landingDot.visible = restRing.visible = false;
   }
 
   /** 俯视视角下高亮球和洞 */
-  function setTopMarkers(visible, ballPos, holePos, cameraHeight) {
+  function setTopMarkers(
+    visible: boolean,
+    ballPos: THREE.Vector3,
+    holePos: THREE.Vector3,
+    cameraHeight: number,
+  ): void {
     topMarkersOn = visible;
     ballMarker.visible = holeMarker.visible = visible;
     if (!visible) return;
     topBall.copy(ballPos);
     topHole.copy(holePos);
-    topScale = Utils.clamp(cameraHeight * 0.012, 0.55, 4.2);
+    topScale = clamp(cameraHeight * 0.012, 0.55, 4.2);
     ballMarker.position.set(ballPos.x, ballPos.y + 0.1, ballPos.z);
     holeMarker.position.set(holePos.x, holePos.y + 0.1, holePos.z);
     ballMarker.scale.setScalar(topScale);
@@ -160,7 +179,7 @@ export const AimGuide = (() => {
   }
 
   /** 方向指示线：贴地小圆点，流动动画；遇到水或出界就停下 */
-  function drawDirection(scale) {
+  function drawDirection(scale: number): void {
     const sx = Math.sin(yaw),
       sz = -Math.cos(yaw);
     let n = 0;
@@ -184,7 +203,17 @@ export const AimGuide = (() => {
    * 沿轨迹按弧长等距放置小点。
    * pts: 轨迹点 (x,y,z)；[start, end): 使用的线段范围；lift: 离地高度
    */
-  function fillDots(mesh, pts, start, end, spacing, radius, lift, shrink, scale) {
+  function fillDots(
+    mesh: THREE.InstancedMesh,
+    pts: Float32Array,
+    start: number,
+    end: number,
+    spacing: number,
+    radius: number,
+    lift: number,
+    shrink: number,
+    scale: number,
+  ): void {
     const max = mesh.instanceMatrix.count;
     let n = 0;
     let acc = spacing * 0.6;
@@ -213,10 +242,12 @@ export const AimGuide = (() => {
     mesh.visible = n > 0;
   }
 
-  function drawPreview(time, scale) {
-    const pts = pv.points;
-    const last = pv.count - 1;
-    const land = pv.landingIndex;
+  function drawPreview(time: number, scale: number): void {
+    const preview = pv;
+    if (!preview) return;
+    const pts = preview.points;
+    const last = preview.count - 1;
+    const land = preview.landingIndex;
     const flightEnd = land >= 0 ? land : last;
 
     // 飞行弹道（推杆没有飞行段）
@@ -236,10 +267,10 @@ export const AimGuide = (() => {
     }
 
     // 落点圆环：落水变蓝、出界变红
-    let ringX,
-      ringY,
-      ringZ,
-      tone = 0xffe45c;
+    let ringX = Number.NaN,
+      ringY = 0,
+      ringZ = 0;
+    let tone = 0xffe45c;
     if (land >= 0) {
       ringX = pts[land * 3];
       ringY = pts[land * 3 + 1] - R + 0.09;
@@ -247,31 +278,29 @@ export const AimGuide = (() => {
       const surf = course.surfaceAt(ringX, ringZ);
       if (surf === "water") tone = 0x4fc3ff;
       else if (surf === "ob") tone = 0xff5a4a;
-    } else if (pv.result === "water" || pv.result === "ob") {
-      ringX = pv.x;
-      ringY = pv.y - R + 0.09;
-      ringZ = pv.z;
-      tone = pv.result === "water" ? 0x4fc3ff : 0xff5a4a;
-    } else {
-      ringX = NaN;
+    } else if (preview.result === "water" || preview.result === "ob") {
+      ringX = preview.x;
+      ringY = preview.y - R + 0.09;
+      ringZ = preview.z;
+      tone = preview.result === "water" ? 0x4fc3ff : 0xff5a4a;
     }
     if (ringX === ringX) {
       const pulse = 1 + Math.sin(time * 6) * 0.1;
       landingRing.visible = landingDot.visible = true;
       landingRing.position.set(ringX, ringY, ringZ);
       landingRing.scale.setScalar((isPutter ? 0.62 : 0.95) * pulse * scale);
-      landingRing.material.color.set(tone);
+      landingRingMat.color.set(tone);
       landingDot.position.set(ringX, ringY, ringZ);
       landingDot.scale.setScalar(scale);
-      landingDot.material.color.set(tone);
+      landingDotMat.color.set(tone);
     } else {
       landingRing.visible = landingDot.visible = false;
     }
 
     // 预测停球点
-    if (pv.result === "stopped") {
+    if (preview.result === "stopped") {
       restRing.visible = true;
-      restRing.position.set(pv.x, pv.y - R + 0.08, pv.z);
+      restRing.position.set(preview.x, preview.y - R + 0.08, preview.z);
       restRing.scale.setScalar(scale);
     } else {
       restRing.visible = false;
@@ -279,7 +308,7 @@ export const AimGuide = (() => {
   }
 
   /** 每帧调用：推进动画并重画（点很少，开销可忽略） */
-  function update(dt, time, viewScale) {
+  function update(dt: number, time: number, viewScale: number): void {
     dirPhase = (dirPhase + dt * 2.2) % PV.dirSpacing;
     if (dirMesh.visible) drawDirection(viewScale);
     if (pv) drawPreview(time, viewScale);

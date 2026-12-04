@@ -1,29 +1,43 @@
+import { createRng } from "@sunny-golf/core";
 import * as THREE from "three";
-import { Config } from "./config.js";
-import { CourseBuilder } from "./course/index.js";
-import { Effects } from "./effects.js";
-import { Utils } from "./utils.js";
+import { Config } from "./config";
+import { CourseBuilder, type GameCourse } from "./course/index";
+import { Effects } from "./effects";
 
 /* =========================================================
  * 5. SceneManager —— 场景 / 渲染器 / 相机 / 天空与远景
  *    只负责"画"，不含任何玩法逻辑。
  * ========================================================= */
 
-export const SceneManager = (() => {
-  let renderer = null,
-    scene = null,
-    camera = null;
-  let sky = null,
-    cloudGroup = null,
-    hillGroup = null;
-  let ballMesh = null,
-    ballShadow = null;
-  let course = null;
-  let sunDir = null,
-    center = null; // 延迟到 init() 中创建（那时 THREE 才加载完成）
-  const clouds = [];
+/** 云朵的漂移参数 */
+interface CloudData {
+  angle: number;
+  radius: number;
+  height: number;
+  speed: number;
+}
 
-  function init(canvas) {
+/** 远山的位置参数 */
+interface HillData {
+  angle: number;
+  radius: number;
+}
+
+export const SceneManager = (() => {
+  let renderer!: THREE.WebGLRenderer;
+  let scene!: THREE.Scene;
+  let camera!: THREE.PerspectiveCamera;
+  let sky!: THREE.Mesh;
+  let cloudGroup!: THREE.Group;
+  let hillGroup!: THREE.Group;
+  let ballMesh!: THREE.Mesh;
+  let ballShadow!: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  let course: GameCourse | null = null;
+  let sunDir!: THREE.Vector3;
+  let center!: THREE.Vector3; // 延迟到 init() 中创建（那时 THREE 才加载完成）
+  const clouds: THREE.Group[] = [];
+
+  function init(canvas: HTMLCanvasElement): void {
     sunDir = new THREE.Vector3();
     center = new THREE.Vector3();
     try {
@@ -32,7 +46,7 @@ export const SceneManager = (() => {
         antialias: true,
         powerPreference: "high-performance",
       });
-    } catch (err) {
+    } catch {
       throw new Error("无法创建 WebGL 画面：当前浏览器或设备可能不支持 WebGL。");
     }
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -64,11 +78,12 @@ export const SceneManager = (() => {
   }
 
   /** 渐变天空球：顶点朝上的方向颜色更深，地平线与雾同色 */
-  function buildSky() {
+  function buildSky(): void {
     const canvas = document.createElement("canvas");
     canvas.width = 4;
     canvas.height = 256;
     const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("无法创建 Canvas 2D 上下文");
     const top = "#" + new THREE.Color(Config.COLORS.skyTop).getHexString();
     const horizon = "#" + new THREE.Color(Config.COLORS.skyHorizon).getHexString();
     const g = ctx.createLinearGradient(0, 0, 0, 256);
@@ -95,7 +110,7 @@ export const SceneManager = (() => {
   }
 
   /** 地形之外的大地面：配合雾效，让远处自然融入地平线 */
-  function buildGround() {
+  function buildGround(): void {
     const geo = new THREE.CircleGeometry(2600, 48);
     geo.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshLambertMaterial({ color: Config.COLORS.ob });
@@ -105,7 +120,7 @@ export const SceneManager = (() => {
   }
 
   /** 云朵：几个压扁的球体组成一朵，绕场地中心缓慢漂移 */
-  function buildClouds() {
+  function buildClouds(): void {
     cloudGroup = new THREE.Group();
     scene.add(cloudGroup);
     const geo = new THREE.SphereGeometry(1, 10, 8);
@@ -115,7 +130,7 @@ export const SceneManager = (() => {
       emissiveIntensity: 0.45,
       fog: false,
     });
-    const rng = Utils.createRng(99);
+    const rng = createRng(99);
     for (let i = 0; i < 11; i++) {
       const cloud = new THREE.Group();
       const puffs = 4 + Math.floor(rng() * 3);
@@ -143,12 +158,12 @@ export const SceneManager = (() => {
   }
 
   /** 远山：围在场地外围的一圈压扁球体，被雾染成淡蓝绿色 */
-  function buildHills() {
+  function buildHills(): void {
     hillGroup = new THREE.Group();
     scene.add(hillGroup);
     const geo = new THREE.SphereGeometry(1, 14, 8);
     const mat = new THREE.MeshLambertMaterial({ color: Config.COLORS.hill });
-    const rng = Utils.createRng(5);
+    const rng = createRng(5);
     for (let i = 0; i < 18; i++) {
       const hill = new THREE.Mesh(geo, mat);
       hill.userData = { angle: (i / 18) * Math.PI * 2 + rng() * 0.2, radius: 820 + rng() * 260 };
@@ -158,11 +173,12 @@ export const SceneManager = (() => {
   }
 
   /** 高尔夫球：带凹点纹理（滚动时能看出旋转）和一块贴地阴影 */
-  function buildBall() {
+  function buildBall(): void {
     const canvas = document.createElement("canvas");
     canvas.width = 256;
     canvas.height = 128;
     const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("无法创建 Canvas 2D 上下文");
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, 256, 128);
     ctx.fillStyle = "rgba(110,135,150,0.22)";
@@ -201,9 +217,9 @@ export const SceneManager = (() => {
     scene.add(ballShadow);
   }
 
-  function layoutScenery() {
+  function layoutScenery(): void {
     for (let i = 0; i < clouds.length; i++) {
-      const u = clouds[i].userData;
+      const u = clouds[i].userData as CloudData;
       clouds[i].position.set(
         center.x + Math.cos(u.angle) * u.radius,
         u.height,
@@ -212,7 +228,7 @@ export const SceneManager = (() => {
     }
     for (let i = 0; i < hillGroup.children.length; i++) {
       const hill = hillGroup.children[i],
-        u = hill.userData;
+        u = hill.userData as HillData;
       hill.position.set(
         center.x + Math.cos(u.angle) * u.radius,
         Config.TERRAIN.edgeY - 6,
@@ -222,7 +238,7 @@ export const SceneManager = (() => {
   }
 
   /** 切换球洞：移除旧球场，挂上新球场，并把远景移到新球场周围 */
-  function setCourse(next) {
+  function setCourse(next: GameCourse | null): void {
     if (course) scene.remove(course.group);
     course = next;
     if (!course) return;
@@ -235,7 +251,7 @@ export const SceneManager = (() => {
     layoutScenery();
   }
 
-  function resize() {
+  function resize(): void {
     const w = Math.max(1, window.innerWidth),
       h = Math.max(1, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Config.RENDER.maxPixelRatio));
@@ -246,10 +262,10 @@ export const SceneManager = (() => {
     Effects.resize(renderer.domElement.height, camera.fov);
   }
 
-  function update(dt) {
+  function update(dt: number): void {
     for (let i = 0; i < clouds.length; i++) {
       const cloud = clouds[i],
-        u = cloud.userData;
+        u = cloud.userData as CloudData;
       u.angle += (u.speed * dt) / u.radius;
       cloud.position.x = center.x + Math.cos(u.angle) * u.radius;
       cloud.position.z = center.z + Math.sin(u.angle) * u.radius;
@@ -257,7 +273,7 @@ export const SceneManager = (() => {
     sky.position.copy(camera.position);
   }
 
-  function render() {
+  function render(): void {
     renderer.render(scene, camera);
   }
 
@@ -267,25 +283,25 @@ export const SceneManager = (() => {
     update: update,
     render: render,
     setCourse: setCourse,
-    get scene() {
+    get scene(): THREE.Scene {
       return scene;
     },
-    get camera() {
+    get camera(): THREE.PerspectiveCamera {
       return camera;
     },
-    get renderer() {
+    get renderer(): THREE.WebGLRenderer {
       return renderer;
     },
-    get ballMesh() {
+    get ballMesh(): THREE.Mesh {
       return ballMesh;
     },
-    get ballShadow() {
+    get ballShadow(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> {
       return ballShadow;
     },
-    get sunDir() {
+    get sunDir(): THREE.Vector3 {
       return sunDir;
     },
-    setBallVisible(visible) {
+    setBallVisible(visible: boolean): void {
       ballMesh.visible = visible;
       ballShadow.visible = visible;
     },
