@@ -11,7 +11,7 @@
   "scripts": {
     "build": "bun run --filter '@sunny-golf/game' build",
     "dev": "bun run --filter '@sunny-golf/game' dev",
-    "typecheck": "tsc -p packages/core && tsc -p packages/levels && tsc -p apps/game",
+    "typecheck": "tsc -p packages/core && tsc -p packages/levels && tsc -p packages/ui && tsc -p apps/game",
     "lint": "biome check .",
     "format": "biome check --write .",
     "check": "bun run typecheck && bun run lint",

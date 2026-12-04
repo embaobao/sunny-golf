@@ -1,0 +1,105 @@
+/* =========================================================
+ * 设计令牌与基础原语
+ *   颜色、圆角、阴影、文字阴影、动效与字体都从这里取。
+ *   组件只写语义化的工具类（bg-ink、rounded-3xl、shadow-panel、text-shadow-title……），
+ *   不允许在组件里写零散的十六进制颜色。
+ * ========================================================= */
+
+@theme {
+  /* 颜色 */
+  --color-ink: #10382b; /* 深绿墨色（不用纯黑） */
+  --color-ink-soft: rgba(16, 56, 43, 0.7);
+  --color-cream: #f3ffe9; /* 深色底上的文字 */
+  --color-glass: rgba(255, 255, 255, 0.28);
+  --color-glass-strong: rgba(255, 255, 255, 0.52);
+  --color-glass-line: rgba(255, 255, 255, 0.62);
+  --color-scrim: rgba(12, 46, 36, 0.3); /* 面板背后的压暗 */
+  --color-scrim-soft: rgba(12, 46, 36, 0.22);
+  --color-accent: #ff7a3d; /* 活力橙：主操作 */
+  --color-accent-light: #ff9a52;
+  --color-accent-deep: #d9541a;
+  --color-sun: #ffd23f;
+  --color-flag: #ff4b4b;
+  --color-flag-deep: #a8231b;
+  --color-sky: #7cc7ff;
+  --color-fade: #dff3ff; /* 切洞转场 */
+  --color-heat-1: #ffe45c; /* 力度条：低 → 高 */
+  --color-heat-2: #ffb23f;
+  --color-heat-3: #ff6a3d;
+  --color-toast-good: #fff7c2;
+  --color-toast-bad: #ffd9d2;
+
+  /* 圆角（覆盖 Tailwind 默认值，全仓统一） */
+  --radius-xs: 6px; /* 按键 */
+  --radius-sm: 11px; /* 小色块 */
+  --radius-md: 14px; /* 数据块 */
+  --radius-lg: 16px; /* 卡片内控件 */
+  --radius-xl: 18px; /* 按钮 */
+  --radius-2xl: 22px; /* 球杆栏 */
+  --radius-3xl: 28px; /* 面板 */
+
+  /* 阴影 */
+  --shadow-glass: 0 10px 28px rgba(18, 74, 54, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  --shadow-panel: 0 24px 60px rgba(12, 46, 36, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --shadow-cta: 0 5px 0 var(--color-accent-deep), 0 14px 24px rgba(217, 84, 26, 0.32);
+  --shadow-cta-down: 0 1px 0 var(--color-accent-deep), 0 6px 12px rgba(217, 84, 26, 0.3);
+  --shadow-ink: 0 6px 14px rgba(16, 56, 43, 0.3);
+
+  /* 文字阴影 */
+  --text-shadow-cta: 0 1px 0 rgba(120, 40, 0, 0.35);
+  --text-shadow-soft: 0 2px 8px rgba(16, 56, 43, 0.46);
+  --text-shadow-title:
+    0 2px 0 #c9ecff, 0 4px 0 #9ad6ff, 0 6px 0 #62b6f7, 0 16px 30px rgba(18, 84, 140, 0.38);
+  --text-shadow-toast: 0 3px 0 rgba(16, 56, 43, 0.38), 0 12px 26px rgba(16, 56, 43, 0.38);
+
+  /* 动效 */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-bump: bump 0.4s var(--ease-out);
+  --animate-nudge: nudge 1.6s ease-in-out infinite;
+  --animate-flash: flash 0.55s ease-out;
+
+  /* 字体：圆润字体栈，优先各平台自带的圆体，不加载外部字体。
+   * 故意不放 Windows 幼圆（YouYuan）：它没有粗体且字形覆盖不全，
+   * 同一行文字会混用不同粗细的字体。 */
+  --font-sans:
+    ui-rounded, "SF Pro Rounded", "Yuanti SC", "HarmonyOS Sans SC", "MiSans", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+@utility glass {
+  background: var(--color-glass);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  border: 1px solid var(--color-glass-line);
+  box-shadow: var(--shadow-glass);
+}
+
+@keyframes bump {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.45);
+    color: var(--color-accent-deep);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes nudge {
+  0%,
+  100% {
+    transform: translateY(-2px);
+  }
+  50% {
+    transform: translateY(3px);
+  }
+}
+@keyframes flash {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
