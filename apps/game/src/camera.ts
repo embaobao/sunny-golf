@@ -249,9 +249,11 @@ export const CameraController = (() => {
    * 并加一点滚转。只改 camera.position / camera.rotation，不污染平滑状态。
    */
   function applyShake(dt: number): void {
-    if (!shakeEnabled || trauma <= 0) return;
+    if (trauma <= 0) return;
+    // 先衰减再判断是否施加：关闭震动期间创伤值照常归零，重新打开时不会用到残留值
     trauma = Math.max(0, trauma - F.traumaDecay * dt);
     shakeTime += dt;
+    if (!shakeEnabled || trauma <= 0) return;
     const t2 = trauma * trauma;
     const scale = reducedMotion ? F.reducedMotionFactor : 1;
     const n1 = Math.sin(shakeTime * 37.1) * Math.sin(shakeTime * 21.7);

@@ -327,6 +327,16 @@ export const ClubModel = (() => {
     get angle(): number {
       return theta;
     },
+    /** 锚点（接触点）的世界坐标：击球后球杆留在这里 */
+    get anchorX(): number {
+      return h0.x;
+    },
+    get anchorY(): number {
+      return h0.y;
+    },
+    get anchorZ(): number {
+      return h0.z;
+    },
     /** 是否正在显示 */
     get visible(): boolean {
       return shown && group.visible;

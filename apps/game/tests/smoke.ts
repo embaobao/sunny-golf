@@ -287,6 +287,10 @@ const feel = await page.evaluate(() => {
     return { x: s.ball.x, y: s.ball.y, z: s.ball.z };
   };
   const zero = () => ({ x: 0, y: 0, z: 0 });
+  const club = () => {
+    const f = d.feel();
+    return { x: f.clubX, y: f.clubY, z: f.clubZ };
+  };
   const out = {
     power: 0,
     overlayOn: "",
@@ -300,11 +304,16 @@ const feel = await page.evaluate(() => {
     hitStop: 0,
     swingHit: 0,
     hitStopAfter: 0,
+    swingFreeze: 0,
+    swingAfter: 0,
     ballBefore: zero(),
     ballDown: zero(),
     ballHit: zero(),
     ballStop: zero(),
     ballAfter: zero(),
+    ballFar: zero(),
+    clubHit: zero(),
+    clubFar: zero(),
   };
   out.fovBefore = d.feel().fov;
 
@@ -331,21 +340,29 @@ const feel = await page.evaluate(() => {
   out.ballDown = ball();
   out.swingDown = d.feel().swing;
 
-  // 第二帧到达接触点：给出球初速度并进入命中停顿
+  // 第二帧到达接触点：给出球初速度并进入命中停顿；球杆停在接触姿态
   d.advance(1, 1 / 60);
   out.stateHit = snap().state;
   out.hitStop = d.feel().hitStop;
   out.swingHit = d.feel().swing;
   out.ballHit = ball();
+  out.clubHit = club();
 
-  // 停顿期间球不动
+  // 停顿期间球不动，球杆也停在接触姿态
   d.advance(2, 1 / 60);
   out.ballStop = ball();
   out.hitStopAfter = d.feel().hitStop;
+  out.swingFreeze = d.feel().swing;
 
-  // 停顿结束后球飞出去
-  d.advance(40, 1 / 60);
+  // 停顿结束：球飞出去，球杆进入随挥
+  d.advance(2, 1 / 60);
+  out.swingAfter = d.feel().swing;
   out.ballAfter = ball();
+
+  // 球飞远后球杆仍留在接触位置
+  d.advance(40, 1 / 60);
+  out.ballFar = ball();
+  out.clubFar = club();
   return out;
 });
 
@@ -370,16 +387,39 @@ expect(
     Math.abs(Number(feel.ballDown.z) - Number(feel.ballBefore.z)) < 1e-9,
   "下挥阶段球不应移动",
 );
+const moved = (a: { x: number; z: number }, b: { x: number; z: number }) =>
+  Math.hypot(Number(a.x) - Number(b.x), Number(a.z) - Number(b.z));
 expect(feel.stateHit === "ballFlying", "接触后应进入飞行状态，实际 " + feel.stateHit);
-expect(Number(feel.swingHit) === 3, "接触后球杆应进入随挥，实际 " + feel.swingHit);
+expect(Number(feel.swingHit) === 2, "接触帧球杆应停在接触姿态，实际 " + feel.swingHit);
 expect(Number(feel.hitStop) > 0, "接触后应有命中停顿，实际 " + feel.hitStop);
 expect(Number(feel.hitStopAfter) > 0, "停顿期间停顿计时仍在走，实际 " + feel.hitStopAfter);
+expect(Number(feel.swingFreeze) === 2, "停顿期间球杆应停在接触姿态，实际 " + feel.swingFreeze);
+expect(moved(feel.ballStop, feel.ballHit) < 1e-9, "命中停顿期间球不应移动");
+expect(Number(feel.swingAfter) === 3, "停顿结束后球杆应进入随挥，实际 " + feel.swingAfter);
+expect(moved(feel.ballAfter, feel.ballHit) > 0.01, "停顿结束后球应移动");
+expect(moved(feel.ballFar, feel.ballHit) > 5, "球应已飞远");
 expect(
-  Math.abs(Number(feel.ballStop.x) - Number(feel.ballHit.x)) < 1e-9 &&
-    Math.abs(Number(feel.ballStop.z) - Number(feel.ballHit.z)) < 1e-9,
-  "命中停顿期间球不应移动",
+  Math.abs(Number(feel.clubFar.x) - Number(feel.clubHit.x)) < 1e-6 &&
+    Math.abs(Number(feel.clubFar.y) - Number(feel.clubHit.y)) < 1e-6 &&
+    Math.abs(Number(feel.clubFar.z) - Number(feel.clubHit.z)) < 1e-6,
+  "击球后球杆应留在接触位置 " + JSON.stringify(feel.clubHit) + " → " + JSON.stringify(feel.clubFar),
 );
-expect(Math.abs(Number(feel.ballAfter.x) - Number(feel.ballHit.x)) > 0.01, "停顿结束后球应移动");
+
+/* ---------- 镜头震动：关闭期间创伤值照常衰减，重新打开不会用到残留值 ---------- */
+const shake = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const C = G.CameraController;
+  C.resetMotion();
+  C.setShakeEnabled(false);
+  C.addTrauma(0.8);
+  const before = C.trauma;
+  G.Game._debug.advance(60, 1 / 60);
+  const after = C.trauma;
+  C.setShakeEnabled(true);
+  return { before, after };
+});
+expect(shake.before > 0.7, "关闭震动后加的创伤值应先被记录，实际 " + shake.before);
+expect(shake.after === 0, "关闭震动期间创伤值应衰减到 0，实际 " + shake.after);
 
 await browser.close();
 if (problems.length) {

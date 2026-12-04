@@ -81,6 +81,10 @@ export interface FeelSnapshot {
   swing: number;
   /** 当前视场角（度） */
   fov: number;
+  /** 球杆锚点（接触点）的世界坐标：击球后应留在原地 */
+  clubX: number;
+  clubY: number;
+  clubZ: number;
 }
 
 /** 供调试 / 自动化测试读取的状态快照 */
@@ -135,6 +139,7 @@ export const Game = (() => {
   let timeScale = 1; // 时间缩放：慢动作时 < 1
   let swingPhase = 0; // 0 无 / 1 下挥中
   let swingFrames = 0; // 下挥已经过的帧数（至少渲染 2 帧才击球）
+  let followPending = false; // 已击球：命中停顿结束后才进入随挥
   const timers: Timer[] = []; // 延时动作：随暂停冻结，随切洞 / 重开清空
   const timerPool: Timer[] = []; // 用完的定时器对象放回这里复用
   const NOOP = (): void => {};
@@ -537,6 +542,11 @@ export const Game = (() => {
     const realDt = dt;
     if (hitStop > 0) hitStop = Math.max(0, hitStop - realDt);
     const simDt = hitStop > 0 ? 0 : realDt * timeScale;
+    // 停顿结束的这一帧：球杆从接触姿态进入随挥
+    if (hitStop === 0 && followPending) {
+      followPending = false;
+      ClubModel.startFollowThrough();
+    }
     time += simDt;
     runTimers(simDt);
 
@@ -571,12 +581,15 @@ export const Game = (() => {
     updateBallView(simDt);
     updateAim();
 
-    // 球杆：后拉 → 下挥 → 随挥；到达接触点时给出球初速度
-    clubCtx.ballX = BallPhysics.ball.x;
-    clubCtx.ballY = BallPhysics.ball.y;
-    clubCtx.ballZ = BallPhysics.ball.z;
-    clubCtx.yaw = aim.yaw;
-    clubCtx.putter = clubId === "putter";
+    // 球杆：后拉 → 下挥 → 随挥；到达接触点时给出球初速度。
+    // 只在蓄力与下挥时锚定球的当前位置；击球后球杆留在接触位置，不跟着球飞。
+    if (GameState.is(S.CHARGING)) {
+      clubCtx.ballX = BallPhysics.ball.x;
+      clubCtx.ballY = BallPhysics.ball.y;
+      clubCtx.ballZ = BallPhysics.ball.z;
+      clubCtx.yaw = aim.yaw;
+      clubCtx.putter = clubId === "putter";
+    }
     ClubModel.update(realDt, clubCtx);
     if (swingPhase === 1) {
       swingFrames++;
@@ -681,6 +694,7 @@ export const Game = (() => {
     // 切洞时取消未完成的下挥，收起球杆
     hitStop = 0;
     swingPhase = 0;
+    followPending = false;
     ClubModel.reset();
 
     if (courseReady) course.dispose();
@@ -922,6 +936,7 @@ export const Game = (() => {
     AimGuide.hide();
     ClubModel.reset();
     swingPhase = 0;
+    followPending = false;
     if (GameState.is(S.CHARGING)) {
       GameState.go(S.AIMING);
       UIManager.setHint("已取消 · 按住下拉蓄力", true);
@@ -964,8 +979,8 @@ export const Game = (() => {
     if (aim.power > 0.9) UIManager.flash("rgba(255,255,255,0.16)");
 
     GameState.go(lofted ? S.BALL_FLYING : S.BALL_ROLLING);
-    // 球杆进入随挥
-    ClubModel.startFollowThrough();
+    // 球杆先停在接触姿态，停顿结束的那一帧再进入随挥（见 update）
+    followPending = true;
   }
 
   /* =========================================================
@@ -1203,6 +1218,7 @@ export const Game = (() => {
     timeScale = 1;
     swingPhase = 0;
     swingFrames = 0;
+    followPending = false;
     clearTimers();
     SceneManager.resetMotion();
     AimGuide.resetMotion();
@@ -1218,6 +1234,9 @@ export const Game = (() => {
       timeScale: timeScale,
       swing: ClubModel.phase,
       fov: CameraController.fov,
+      clubX: ClubModel.anchorX,
+      clubY: ClubModel.anchorY,
+      clubZ: ClubModel.anchorZ,
     };
   }
 
