@@ -1,6 +1,7 @@
-import { type CourseModel, clamp, DEG, dampAngle, wrapAngle, yawTo } from "@sunny-golf/core";
+import { type CourseModel, clamp, DEG, damp, dampAngle, wrapAngle, yawTo } from "@sunny-golf/core";
 import * as THREE from "three";
 import { Config } from "./config";
+import { pullBack, pullFov, pullHeight } from "./feel-core";
 import { GameState, type GameStateName } from "./state";
 
 /* =========================================================
@@ -20,10 +21,13 @@ export interface CameraContext {
   groundY: number;
   vx: number;
   vz: number;
+  /** 蓄力力度（0..1）：镜头据此后拉并改变视场角 */
+  power: number;
 }
 
 export const CameraController = (() => {
   const C = Config.CAMERA;
+  const F = Config.FEEL;
   const S = GameState.S;
   let camera!: THREE.PerspectiveCamera;
   let mode: "follow" | "top" = "follow"; // 'follow' | 'top'
@@ -33,7 +37,12 @@ export const CameraController = (() => {
   let orbit = 0; // 菜单 / 进洞时的环绕角
   let ready = false; // false 时下一帧直接就位（不插值）
   let topHeight = 0;
-  let shakeEnabled = true; // 镜头震动开关（震动的计算由后续里程碑补上）
+  let shakeEnabled = true; // 镜头震动开关
+  let baseFov = C.fovPortrait; // 基础视场角（SceneManager.resize() 之后读入）
+  let fov = C.fovPortrait; // 当前视场角
+  let trauma = 0; // 震动创伤值（0..1）
+  let shakeTime = 0; // 伪噪声的时间
+  let reducedMotion = false; // prefers-reduced-motion: reduce 时震动幅度降到 30%
   let pos!: THREE.Vector3;
   let look!: THREE.Vector3;
   let tPos!: THREE.Vector3;
@@ -41,9 +50,14 @@ export const CameraController = (() => {
   let up!: THREE.Vector3;
   let tUp!: THREE.Vector3;
   let focus!: THREE.Vector3; // 延迟到 init() 中创建
+  const fwd = new THREE.Vector3(); // 震动用的相机前向
+  const right = new THREE.Vector3(); // 震动用的相机右向
 
   function init(cam: THREE.PerspectiveCamera): void {
     camera = cam;
+    baseFov = cam.fov;
+    fov = cam.fov;
+    reducedMotion = prefersReducedMotion();
     pos = new THREE.Vector3();
     look = new THREE.Vector3();
     tPos = new THREE.Vector3();
@@ -90,10 +104,38 @@ export const CameraController = (() => {
     shakeEnabled = !!on;
   }
 
+  /** 读入基础视场角（横竖屏切换后由 SceneManager.resize() 之后调用） */
+  function setBaseFov(next: number): void {
+    if (next > 0) baseFov = next;
+  }
+
+  /** 加一笔震动：多次叠加，但不超过 1 */
+  function addTrauma(v: number): void {
+    trauma = Math.min(1, trauma + (v > 0 ? v : 0));
+  }
+
+  /** 系统是否要求减少动态效果 */
+  function prefersReducedMotion(): boolean {
+    try {
+      return (
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      );
+    } catch {
+      return false;
+    }
+  }
+
   /** 把随时间累积的量复位（渲染基线用） */
   function resetMotion(): void {
     orbit = 0;
     ready = false;
+    trauma = 0;
+    shakeTime = 0;
+    fov = baseFov;
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
   }
 
   /** 根据当前状态计算相机的目标位姿 */
@@ -131,9 +173,9 @@ export const CameraController = (() => {
         yawTarget = yawTo(ctx.vx, ctx.vz);
       }
     } else {
-      /* 瞄准 / 蓄力 / 切洞：相机位于球后方，朝向即瞄准方向 */
-      dist = C.followDistance * Math.cos(pitch);
-      height = C.followDistance * Math.sin(pitch) + 0.6;
+      /* 瞄准 / 蓄力 / 切洞：相机位于球后方，朝向即瞄准方向；蓄力时后拉 */
+      dist = C.followDistance * Math.cos(pitch) * pullBack(ctx.power);
+      height = (C.followDistance * Math.sin(pitch) + 0.6) * pullHeight(ctx.power);
       lookAhead = C.lookAhead;
     }
 
@@ -190,6 +232,42 @@ export const CameraController = (() => {
     camera.position.copy(pos);
     camera.up.copy(up);
     camera.lookAt(look);
+
+    // 视场角：蓄力时略微拉宽，变化超过阈值才写回
+    const nextFov = damp(fov, pullFov(baseFov, ctx.power), F.fovLambda, dt);
+    if (Math.abs(nextFov - fov) > F.fovEpsilon) {
+      fov = nextFov;
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
+
+    applyShake(dt);
+  }
+
+  /**
+   * 震动：trauma² 乘两个正弦叠加的伪噪声，沿相机自身的右 / 上方向偏移，
+   * 并加一点滚转。只改 camera.position / camera.rotation，不污染平滑状态。
+   */
+  function applyShake(dt: number): void {
+    if (!shakeEnabled || trauma <= 0) return;
+    trauma = Math.max(0, trauma - F.traumaDecay * dt);
+    shakeTime += dt;
+    const t2 = trauma * trauma;
+    const scale = reducedMotion ? F.reducedMotionFactor : 1;
+    const n1 = Math.sin(shakeTime * 37.1) * Math.sin(shakeTime * 21.7);
+    const n2 = Math.sin(shakeTime * 29.3 + 1.3) * Math.sin(shakeTime * 17.9 + 0.7);
+    const amp = F.shakeMaxOffset * t2 * scale;
+    if (amp <= 0) return;
+    // 相机自身的右 / 上方向
+    fwd.set(look.x - pos.x, look.y - pos.y, look.z - pos.z);
+    if (fwd.lengthSq() < 1e-8) return;
+    fwd.normalize();
+    right.crossVectors(fwd, up);
+    if (right.lengthSq() < 1e-8) return;
+    right.normalize();
+    camera.position.addScaledVector(right, n1 * amp);
+    camera.position.addScaledVector(up, n2 * amp);
+    camera.rotation.z += n1 * F.shakeMaxRoll * t2 * scale;
   }
 
   return {
@@ -201,6 +279,8 @@ export const CameraController = (() => {
     setMode: setMode,
     toggleMode: toggleMode,
     setShakeEnabled: setShakeEnabled,
+    setBaseFov: setBaseFov,
+    addTrauma: addTrauma,
     snap: snap,
     resetMotion: resetMotion,
     get mode(): "follow" | "top" {
@@ -208,6 +288,14 @@ export const CameraController = (() => {
     },
     get shakeEnabled(): boolean {
       return shakeEnabled;
+    },
+    /** 当前视场角（度） */
+    get fov(): number {
+      return fov;
+    },
+    /** 当前震动创伤值 */
+    get trauma(): number {
+      return trauma;
     },
     get baseYaw(): number {
       return baseYaw;

@@ -36,6 +36,8 @@ interface Ring {
 
 export const Effects = (() => {
   const MAX = 480;
+  /** 光环对象池大小：击球、落地、落水、进洞可能同时出现 */
+  const RING_POOL = 10;
   let points: THREE.Points | null = null;
   let geometry!: THREE.BufferGeometry;
   let material!: THREE.ShaderMaterial;
@@ -111,7 +113,7 @@ export const Effects = (() => {
     // 光环对象池
     const ringGeo = new THREE.RingGeometry(0.82, 1, 48);
     ringGeo.rotateX(-Math.PI / 2);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < RING_POOL; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
@@ -206,25 +208,38 @@ export const Effects = (() => {
     }
   }
 
-  function update(dt: number): void {
+  /**
+   * 每帧推进特效。
+   *   · 粒子走游戏时间（慢动作与命中停顿时冻结）
+   *   · 光环走真实时间（停顿期间照常扩散）
+   *   · 粒子大小按当前视场角折算成世界单位，所以每帧按 camera.fov 重算 uScale
+   */
+  function update(
+    simDt: number,
+    realDt: number,
+    camera: THREE.PerspectiveCamera,
+    pixelHeight: number,
+  ): void {
     if (!points) return;
+    // 粒子尺寸以世界单位解释：uScale = 画布像素高度 / (2·tan(fov/2))
+    material.uniforms.uScale.value = pixelHeight / (2 * Math.tan((camera.fov * DEG) / 2));
     for (let i = 0; i < MAX; i++) {
       if (life[i] <= 0) continue;
-      life[i] -= dt;
+      life[i] -= simDt;
       if (life[i] <= 0) {
         alpha[i] = 0;
         size[i] = 0;
         continue;
       }
       const i3 = i * 3;
-      vel[i3 + 1] -= grav[i] * dt;
-      const f = Math.max(0, 1 - drag[i] * dt);
+      vel[i3 + 1] -= grav[i] * simDt;
+      const f = Math.max(0, 1 - drag[i] * simDt);
       vel[i3] *= f;
       vel[i3 + 1] *= f;
       vel[i3 + 2] *= f;
-      pos[i3] += vel[i3] * dt;
-      pos[i3 + 1] += vel[i3 + 1] * dt;
-      pos[i3 + 2] += vel[i3 + 2] * dt;
+      pos[i3] += vel[i3] * simDt;
+      pos[i3 + 1] += vel[i3 + 1] * simDt;
+      pos[i3 + 2] += vel[i3 + 2] * simDt;
       const k = life[i] / maxLife[i];
       alpha[i] = Math.min(1, k * 2.2);
       size[i] = baseSize[i] * (0.5 + 0.5 * k);
@@ -237,7 +252,7 @@ export const Effects = (() => {
     for (let i = 0; i < rings.length; i++) {
       const r = rings[i];
       if (r.t <= 0) continue;
-      r.t -= dt;
+      r.t -= realDt;
       if (r.t <= 0) {
         r.mesh.visible = false;
         continue;

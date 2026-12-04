@@ -1,5 +1,6 @@
 import { createRng } from "@sunny-golf/core";
 import * as THREE from "three";
+import { CameraController } from "./camera";
 import { Config } from "./config";
 import { CourseBuilder, type GameCourse } from "./course/index";
 import { Effects } from "./effects";
@@ -312,6 +313,8 @@ export const SceneManager = (() => {
     camera.fov = w >= h ? Config.CAMERA.fovLandscape : Config.CAMERA.fovPortrait;
     camera.updateProjectionMatrix();
     Effects.resize(renderer.domElement.height, camera.fov);
+    // 视场角变了要同步给相机控制器（它按基础视场角做蓄力拉宽）
+    CameraController.setBaseFov(camera.fov);
   }
 
   /** 设置后期模式与像素比系数（自动降档用），立即生效 */

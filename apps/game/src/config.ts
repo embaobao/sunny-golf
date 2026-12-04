@@ -73,6 +73,56 @@ export const Config = {
     yawLambda: 3.5, // 朝向平滑系数
   },
 
+  /* ---------- 手感与反馈 ---------- */
+  FEEL: {
+    /* 后拉角（度）：高抛 lerp(20,125,power^0.8)，推杆 lerp(6,28,power) */
+    backswingLoftDeg: 20,
+    backswingLoftMaxDeg: 125,
+    backswingPutterDeg: 6,
+    backswingPutterMaxDeg: 28,
+    backswingExponent: 0.8,
+    /** 后拉角跟随力度的平滑系数 */
+    backswingLambda: 9,
+    /* 随挥：0.32 秒，角度为后拉角的 0.6 倍（推杆 0.35 倍） */
+    followThroughRatio: 0.6,
+    followThroughPutterRatio: 0.35,
+    followThroughDuration: 0.32,
+    /* 下挥时长（秒）：lerp(0.020,0.036,power)，推杆 0.020 */
+    swingDownMin: 0.02,
+    swingDownMax: 0.036,
+    swingDownPutter: 0.02,
+    /* 命中停顿（秒）：lerp(0.030,0.065,power)，推杆 0.030 */
+    hitStopMin: 0.03,
+    hitStopMax: 0.065,
+    hitStopPutter: 0.03,
+    /* 镜头后拉：距离 ×(1+0.20·power)，高度 ×(1+0.10·power) */
+    pullBackDistance: 0.2,
+    pullHeight: 0.1,
+    /* 视场角：base + 8°·power，平滑系数 10 */
+    fovGain: 8,
+    fovLambda: 10,
+    fovEpsilon: 0.01,
+    /* 镜头震动：击球 0.3+0.45·power，衰减 1.8/秒 */
+    traumaHitBase: 0.3,
+    traumaHitGain: 0.45,
+    traumaDecay: 1.8,
+    /** 震动最大位移（米）与最大滚转（弧度） */
+    shakeMaxOffset: 0.22,
+    shakeMaxRoll: 0.02,
+    /** prefers-reduced-motion 时震动幅度降到 30% */
+    reducedMotionFactor: 0.3,
+    /* 球杆淡入 / 淡出时长（秒） */
+    clubFadeIn: 0.12,
+    clubFadeOut: 0.2,
+    /* 慢动作（任务 C 使用触发逻辑，这里只固定目标值） */
+    slowmoScale: 0.35,
+    slowmoLambda: 12,
+    slowmoMaxSeconds: 2.4,
+    slowmoDist: 1.5,
+    slowmoSpeedMin: 0.05,
+    slowmoSpeedMax: 5,
+  },
+
   /* ---------- 渲染 ---------- */
   RENDER: {
     maxPixelRatio: 2, // 限制高分屏像素比，保证手机帧率

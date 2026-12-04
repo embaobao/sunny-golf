@@ -14,9 +14,11 @@ import { AimGuide } from "./aim";
 import { AudioManager } from "./audio";
 import { BallPhysics } from "./ball-physics";
 import { type CameraContext, CameraController } from "./camera";
+import { type ClubContext, ClubModel } from "./club";
 import { Config } from "./config";
 import { CourseBuilder, type GameCourse } from "./course/index";
 import { type BurstOptions, Effects } from "./effects";
+import { hitStopDuration, traumaForHit } from "./feel-core";
 import { Haptics } from "./haptics";
 import { InputController } from "./input";
 import { Perf } from "./perf";
@@ -69,6 +71,18 @@ interface Timer {
   fn: () => void;
 }
 
+/** 反馈层状态快照（调试 / 自动化测试用） */
+export interface FeelSnapshot {
+  /** 命中停顿剩余时间（秒） */
+  hitStop: number;
+  /** 时间缩放（慢动作） */
+  timeScale: number;
+  /** 球杆阶段：0 待机 / 1 后拉 / 2 下挥 / 3 随挥 / 4 淡出 */
+  swing: number;
+  /** 当前视场角（度） */
+  fov: number;
+}
+
 /** 供调试 / 自动化测试读取的状态快照 */
 export interface GameSnapshot {
   state: GameStateName;
@@ -117,6 +131,10 @@ export const Game = (() => {
   let previewDirty = false;
   let frozen = false; // 调试用：冻结主循环，由 advance() 手动推进
   let hudTick = 0;
+  let hitStop = 0; // 命中停顿剩余时间（秒）：> 0 时世界冻结
+  let timeScale = 1; // 时间缩放：慢动作时 < 1
+  let swingPhase = 0; // 0 无 / 1 下挥中
+  let swingFrames = 0; // 下挥已经过的帧数（至少渲染 2 帧才击球）
   const timers: Timer[] = []; // 延时动作：随暂停冻结，随切洞 / 重开清空
   const timerPool: Timer[] = []; // 用完的定时器对象放回这里复用
   const NOOP = (): void => {};
@@ -138,6 +156,8 @@ export const Game = (() => {
   let holePos!: THREE.Vector3;
   let rollAxis!: THREE.Vector3; // 延迟到 init() 中创建
   let cameraCtx!: CameraContext;
+  /** 球杆姿态的上下文：球心、击球方向与杆型 */
+  const clubCtx: ClubContext = { ballX: 0, ballY: 0, ballZ: 0, yaw: 0, putter: false };
 
   /* ---------- 小工具 ---------- */
   function getClub(): Club {
@@ -411,6 +431,8 @@ export const Game = (() => {
     Effects.resize(SceneManager.renderer.domElement.height, SceneManager.camera.fov);
     AimGuide.init(SceneManager.scene);
     CameraController.init(SceneManager.camera);
+    ClubModel.init(SceneManager.scene);
+    ClubModel.setClub(clubId);
     Quality.init(); // 画质档位：读取设备能力与地址栏参数，初始化渲染管线
 
     UIManager.bind({
@@ -464,6 +486,7 @@ export const Game = (() => {
       groundY: 0,
       vx: 0,
       vz: 0,
+      power: 0,
     };
     GameState.go(S.MENU);
     UIManager.setScreen("start", true);
@@ -504,19 +527,28 @@ export const Game = (() => {
     Perf.frame(rawMs); // 帧率浮层
   }
 
+  /**
+   * 每帧推进。两种时间：
+   *   · realDt 真实帧时间：镜头、球杆动画、冲击环；
+   *   · simDt 游戏时间：物理累加器、time、runTimers、球的表现、粒子、旗面与云。
+   * 命中停顿期间 simDt = 0：世界冻结但继续渲染。
+   */
   function update(dt: number): void {
-    time += dt;
-    runTimers(dt);
+    const realDt = dt;
+    if (hitStop > 0) hitStop = Math.max(0, hitStop - realDt);
+    const simDt = hitStop > 0 ? 0 : realDt * timeScale;
+    time += simDt;
+    runTimers(simDt);
 
     // 键盘转向（仅瞄准阶段）
     const turn = InputController.getTurnAxis();
     if (turn !== 0 && GameState.is(S.AIMING)) {
-      CameraController.rotateByAngle(turn * Config.INPUT.keyboardTurnSpeed * dt);
+      CameraController.rotateByAngle(turn * Config.INPUT.keyboardTurnSpeed * realDt);
     }
 
     // 物理：固定步长 + 累加器，与渲染帧率解耦
     if (GameState.isAny(MOVING)) {
-      accumulator += dt;
+      accumulator += simDt;
       let steps = 0;
       while (accumulator >= P.fixedTimeStep && steps < 12) {
         BallPhysics.step(P.fixedTimeStep);
@@ -536,22 +568,40 @@ export const Game = (() => {
     const alpha = clamp(accumulator / P.fixedTimeStep, 0, 1);
     BallPhysics.getRenderPosition(alpha, ballPos);
 
-    updateBallView(dt);
+    updateBallView(simDt);
     updateAim();
+
+    // 球杆：后拉 → 下挥 → 随挥；到达接触点时给出球初速度
+    clubCtx.ballX = BallPhysics.ball.x;
+    clubCtx.ballY = BallPhysics.ball.y;
+    clubCtx.ballZ = BallPhysics.ball.z;
+    clubCtx.yaw = aim.yaw;
+    clubCtx.putter = clubId === "putter";
+    ClubModel.update(realDt, clubCtx);
+    if (swingPhase === 1) {
+      swingFrames++;
+      // 下挥时长到、且至少渲染 2 帧，才真正击球
+      if (ClubModel.contact && swingFrames >= 2) {
+        swingPhase = 0;
+        hit();
+      }
+    }
 
     cameraCtx.state = GameState.current;
     cameraCtx.groundY = groundHeightAt(ballPos.x, ballPos.z);
     cameraCtx.vx = BallPhysics.ball.vx;
     cameraCtx.vz = BallPhysics.ball.vz;
-    CameraController.update(dt, cameraCtx);
+    // 蓄力时镜头后拉并拉宽视场角
+    cameraCtx.power = GameState.is(S.CHARGING) ? aim.power : 0;
+    CameraController.update(realDt, cameraCtx);
 
     const topView = CameraController.mode === "top" && GameState.current !== S.MENU;
     AimGuide.setTopMarkers(topView, ballPos, holePos, CameraController.topHeight);
-    AimGuide.update(dt, time, clamp(CameraController.heightAboveFocus / 45, 1, 5));
+    AimGuide.update(simDt, time, clamp(CameraController.heightAboveFocus / 45, 1, 5));
 
-    Effects.update(dt);
-    course.update(dt, time);
-    SceneManager.update(dt);
+    Effects.update(simDt, realDt, SceneManager.camera, SceneManager.renderer.domElement.height);
+    course.update(simDt, time);
+    SceneManager.update(simDt);
     if (hudTick++ % 4 === 0) UIManager.setDistance(BallPhysics.distanceToHole());
   }
 
@@ -628,6 +678,10 @@ export const Game = (() => {
     accumulator = 0;
     holeAnimating = false;
     ballHidden = false;
+    // 切洞时取消未完成的下挥，收起球杆
+    hitStop = 0;
+    swingPhase = 0;
+    ClubModel.reset();
 
     if (courseReady) course.dispose();
     course = CourseBuilder.build(HOLES[index], index);
@@ -696,6 +750,7 @@ export const Game = (() => {
 
     clubId = suggestClub(distance, surface);
     UIManager.setClub(clubId);
+    ClubModel.setClub(clubId);
     UIManager.setPower(0);
     UIManager.setHint("上半屏拖动转视角 · 下半屏按住下拉蓄力", true);
 
@@ -715,6 +770,7 @@ export const Game = (() => {
     if (paused || !GameState.isAny(CLUB_SELECTABLE) || id === clubId) return;
     clubId = id;
     UIManager.setClub(clubId);
+    ClubModel.setClub(clubId);
     AudioManager.play("ui");
     previewDirty = true;
   }
@@ -809,6 +865,8 @@ export const Game = (() => {
     GameState.go(S.CHARGING);
     UIManager.setHint("", false);
     publishAimOverlay();
+    // 球杆淡入，进入后拉阶段
+    ClubModel.startCharge();
   }
 
   function aimMove(x: number, y: number): void {
@@ -828,6 +886,8 @@ export const Game = (() => {
     previewDirty = true;
     UIManager.setPower(aim.power);
     publishAimOverlay();
+    // 后拉角跟着力度走
+    ClubModel.setPower(aim.power);
   }
 
   function aimEnd(): void {
@@ -840,9 +900,17 @@ export const Game = (() => {
       UIManager.setPower(0);
       UIManager.setHint("拉得太短，已取消 · 按住下拉蓄力", true);
       GameState.go(S.AIMING);
+      ClubModel.reset();
+      swingPhase = 0;
       return;
     }
-    hit();
+    // 进入下挥阶段：状态仍是 CHARGING，力度与方向锁定；
+    // 真正击球要等下挥时长到、且至少渲染 2 帧
+    AudioManager.play("swing", aim.power);
+    ClubModel.setPower(aim.power);
+    ClubModel.startSwing();
+    swingPhase = 1;
+    swingFrames = 0;
   }
 
   function aimCancel(): void {
@@ -852,13 +920,18 @@ export const Game = (() => {
     UIManager.setAimOverlay(null);
     UIManager.setPower(0);
     AimGuide.hide();
+    ClubModel.reset();
+    swingPhase = 0;
     if (GameState.is(S.CHARGING)) {
       GameState.go(S.AIMING);
       UIManager.setHint("已取消 · 按住下拉蓄力", true);
     }
   }
 
-  /** 挥杆：计杆、给球初速度、进入飞行 / 滚动状态 */
+  /**
+   * 击球瞬间：计杆、给球初速度、命中停顿、冲击环、镜头震动、振动与音效。
+   * 停顿期间世界冻结（simDt = 0），球杆停在接触姿态，冲击环与震动照常。
+   */
   function hit(): void {
     const club = getClub();
     strokes++;
@@ -870,13 +943,29 @@ export const Game = (() => {
     AimGuide.hide();
 
     const lofted = club.loftDeg > 0;
-    AudioManager.play("swing", aim.power);
     AudioManager.play(lofted ? "hit" : "putt", aim.power);
     Haptics.play(lofted ? "hit" : "putt", aim.power);
     const b = BallPhysics.ball;
     burstHit(b.x, b.y, b.z, aim.power);
 
+    // 命中停顿
+    hitStop = hitStopDuration(aim.power, !lofted);
+    // 冲击环：接触点地面一圈白光，力度大再加一圈金色
+    const ringY = groundHeightAt(b.x, b.z) + 0.08;
+    const ringScale = 1.2 + 2.2 * aim.power;
+    const ringDur = lerp(0.35, 0.6, aim.power);
+    Effects.ring(b.x, ringY, b.z, 0xffffff, ringScale, ringDur);
+    if (aim.power > 0.55) {
+      Effects.ring(b.x, ringY, b.z, 0xffe45c, ringScale * 0.75, ringDur * 0.8);
+    }
+    // 镜头震动
+    CameraController.addTrauma(traumaForHit(aim.power));
+    // 力度很大时加一次很淡的白闪
+    if (aim.power > 0.9) UIManager.flash("rgba(255,255,255,0.16)");
+
     GameState.go(lofted ? S.BALL_FLYING : S.BALL_ROLLING);
+    // 球杆进入随挥
+    ClubModel.startFollowThrough();
   }
 
   /* =========================================================
@@ -1110,11 +1199,26 @@ export const Game = (() => {
     time = 0;
     accumulator = 0;
     hudTick = 0;
+    hitStop = 0;
+    timeScale = 1;
+    swingPhase = 0;
+    swingFrames = 0;
     clearTimers();
     SceneManager.resetMotion();
     AimGuide.resetMotion();
     CameraController.resetMotion();
+    ClubModel.reset();
     Effects.clear();
+  }
+
+  /** 反馈层状态快照（调试 / 自动化测试用） */
+  function feel(): FeelSnapshot {
+    return {
+      hitStop: hitStop,
+      timeScale: timeScale,
+      swing: ClubModel.phase,
+      fov: CameraController.fov,
+    };
   }
 
   /** 以固定步长推进若干帧（不渲染） */
@@ -1163,6 +1267,7 @@ export const Game = (() => {
       reset: reset,
       advance: advance,
       renderNow: renderNow,
+      feel: feel,
       get course(): GameCourse {
         return course;
       },

@@ -117,11 +117,9 @@ const shot = await page.evaluate(async () => {
     aimOn: document.querySelector('[data-slot="aim-overlay"]')?.getAttribute("data-on") ?? null,
   };
   fire("touchend", [[sx, sy + L]]);
-  const clubButton = document.querySelector<HTMLButtonElement>('[data-slot="club-button"]');
   return {
     ...during,
     state: G.Game.getSnapshot().state,
-    clubLocked: clubButton?.disabled ?? false,
   };
 });
 expect(shot.power > 0.6 && shot.state !== "aiming", "击球未生效 " + JSON.stringify(shot));
@@ -129,7 +127,17 @@ const fillScale = Number((shot.fillTransform.match(/scaleX\(([\d.]+)\)/) ?? [])[
 expect(Math.abs(fillScale - 0.7) < 0.005, "力度条应跟随拖动 " + shot.fillTransform);
 expect(shot.valueText === "70%", "力度数值应为 70%，实际 " + shot.valueText);
 expect(shot.aimOn === "true", "蓄力时应显示橡皮筋");
-expect(shot.clubLocked, "球运动时球杆应锁定");
+
+// 松手后先进入下挥，接触时球才飞出去；球运动时球杆锁定
+await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "ballFlying", null, {
+  timeout: 15000,
+});
+expect(
+  await page.evaluate(
+    () => document.querySelector('[data-slot="club-button"]')?.getAttribute("disabled") !== null,
+  ),
+  "球运动时球杆应锁定",
+);
 
 await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "aiming", null, {
   timeout: 60000,
@@ -266,6 +274,112 @@ const persisted = await page.evaluate(() => {
   return sw?.getAttribute("aria-checked") ?? null;
 });
 expect(persisted === "false", "刷新后振动开关应保持关闭，实际 " + persisted);
+
+/* ---------- 拉弓与击球瞬间：冻结后确定性的时序断言 ---------- */
+const feel = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  d.freeze(true);
+  d.reset();
+  const snap = () => G.Game.getSnapshot();
+  const ball = () => {
+    const s = snap();
+    return { x: s.ball.x, y: s.ball.y, z: s.ball.z };
+  };
+  const zero = () => ({ x: 0, y: 0, z: 0 });
+  const out = {
+    power: 0,
+    overlayOn: "",
+    tickTransform: "",
+    arcOffset: 0,
+    fovBefore: 0,
+    fovCharging: 0,
+    stateDown: "",
+    swingDown: 0,
+    stateHit: "",
+    hitStop: 0,
+    swingHit: 0,
+    hitStopAfter: 0,
+    ballBefore: zero(),
+    ballDown: zero(),
+    ballHit: zero(),
+    ballStop: zero(),
+    ballAfter: zero(),
+  };
+  out.fovBefore = d.feel().fov;
+
+  // 蓄力到 70%
+  d.aimStart(320, 500);
+  d.aimMove(320, 500 + G.InputController.maxPullPx() * 0.7);
+  d.advance(4, 1 / 60);
+  out.power = snap().power;
+  out.overlayOn =
+    document.querySelector('[data-slot="aim-overlay"]')?.getAttribute("data-on") ?? "";
+  out.tickTransform =
+    document.querySelector('[data-slot="aim-ticks"]')?.getAttribute("transform") ?? "";
+  out.arcOffset = Number(
+    document.querySelector('[data-slot="aim-ticks"] circle')?.getAttribute("stroke-dashoffset") ??
+      "NaN",
+  );
+  out.fovCharging = d.feel().fov;
+  out.ballBefore = ball();
+
+  // 松手 → 下挥阶段：球不动，状态仍是 charging
+  d.aimEnd();
+  d.advance(1, 1 / 60);
+  out.stateDown = snap().state;
+  out.ballDown = ball();
+  out.swingDown = d.feel().swing;
+
+  // 第二帧到达接触点：给出球初速度并进入命中停顿
+  d.advance(1, 1 / 60);
+  out.stateHit = snap().state;
+  out.hitStop = d.feel().hitStop;
+  out.swingHit = d.feel().swing;
+  out.ballHit = ball();
+
+  // 停顿期间球不动
+  d.advance(2, 1 / 60);
+  out.ballStop = ball();
+  out.hitStopAfter = d.feel().hitStop;
+
+  // 停顿结束后球飞出去
+  d.advance(40, 1 / 60);
+  out.ballAfter = ball();
+  return out;
+});
+
+expect(feel.power > 0.65 && feel.power < 0.75, "力度应约为 70%，实际 " + feel.power);
+expect(feel.overlayOn === "true", "蓄力时应显示刻度环");
+expect(
+  String(feel.tickTransform).startsWith("translate("),
+  "刻度组应跟随锚点 " + feel.tickTransform,
+);
+expect(
+  Number(feel.arcOffset) > 0 && Number(feel.arcOffset) < 360,
+  "功率弧应按力度显示 " + feel.arcOffset,
+);
+expect(
+  Number(feel.fovCharging) > Number(feel.fovBefore),
+  "蓄力时视场角应变宽 " + feel.fovBefore + " → " + feel.fovCharging,
+);
+expect(feel.stateDown === "charging", "下挥阶段状态应仍是 charging，实际 " + feel.stateDown);
+expect(Number(feel.swingDown) === 2, "下挥阶段球杆应在下挥，实际 " + feel.swingDown);
+expect(
+  Math.abs(Number(feel.ballDown.x) - Number(feel.ballBefore.x)) < 1e-9 &&
+    Math.abs(Number(feel.ballDown.z) - Number(feel.ballBefore.z)) < 1e-9,
+  "下挥阶段球不应移动",
+);
+expect(feel.stateHit === "ballFlying", "接触后应进入飞行状态，实际 " + feel.stateHit);
+expect(Number(feel.swingHit) === 3, "接触后球杆应进入随挥，实际 " + feel.swingHit);
+expect(Number(feel.hitStop) > 0, "接触后应有命中停顿，实际 " + feel.hitStop);
+expect(Number(feel.hitStopAfter) > 0, "停顿期间停顿计时仍在走，实际 " + feel.hitStopAfter);
+expect(
+  Math.abs(Number(feel.ballStop.x) - Number(feel.ballHit.x)) < 1e-9 &&
+    Math.abs(Number(feel.ballStop.z) - Number(feel.ballHit.z)) < 1e-9,
+  "命中停顿期间球不应移动",
+);
+expect(Math.abs(Number(feel.ballAfter.x) - Number(feel.ballHit.x)) > 0.01, "停顿结束后球应移动");
 
 await browser.close();
 if (problems.length) {
