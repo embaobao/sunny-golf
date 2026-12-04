@@ -42,3 +42,12 @@ bun run ci      # 完整流水线
 - 所有可调参数放 `Config` 或 `packages/core/src/config.ts`，不要在逻辑里写魔法数字。
 - 类型标注只写类型，不改运行时行为；物理与渲染逻辑的改动必须让 `bun run test:parity` 继续逐位通过。
 - 关键逻辑写中文注释，说明为什么这样做。
+
+## 性能
+
+- 主循环（`requestAnimationFrame` 回调）与物理步进里不要 `new`、不要闭包、对象与数组字面量、模板字符串、展开与数组方法；临时对象放在模块顶层或闭包变量里预分配并复用。
+- `bun run test:hot` 判定「稳态窗口里执行过的函数」里有没有分配写法：菜单、瞄准、蓄力三个窗口判定全部扫描目录，飞行窗口不判定界面目录，`audio.ts` 整个文件豁免。确实要分配的事件驱动位置，在该行加 `// alloc-ok: 原因`。
+- 界面高频数值的文本走 `apps/game/src/ui/text.ts` 的文本表，不要每次拼字符串。
+- 重复物体用 `InstancedMesh`，实例矩阵的临时对象在初始化时预分配。
+- 渲染改动后跑 `bun run test:render`：与 1.0 黄金画面的差异必须在容差内。1.0 的黄金基线只能由 `apps/game/tests/render-golden.ts` 从 `legacy/golf.html` 重新生成，不要用 `render-baseline.ts --update` 覆盖。
+- 产物大小上限 740,000 字节（`apps/game/dist/index.html`），超过先查是不是引入了不该进浏览器包的依赖。

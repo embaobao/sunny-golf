@@ -32,7 +32,18 @@ bun run dev        # Vite 开发服务器（热更新），默认 http://127.0.0
 | `bun run test:smoke` | 无头浏览器冒烟测试（先执行 `bun x playwright install chromium`） |
 | `bun run test:ui` | 四种视口 × 六个界面的布局检查，并输出截图到 `apps/game/tests/screenshots/` |
 | `bun run test:parity` | 新旧版本行为对照（只在本地跑，旧版需要联网） |
-| `bun run ci` | 类型检查、lint、构建、关卡校验、单元测试、冒烟、界面布局与对照依次执行 |
+| `bun run test:render` | 渲染基线：新构建与 1.0 黄金画面逐像素比对（只在软件渲染下比对） |
+| `bun run test:hot` | 热路径零分配检查：先构建未压缩产物到 `apps/game/dist-hot/`，再检查主循环与物理步进有没有临时对象分配 |
+| `bun run ci` | 类型检查、lint、构建、关卡校验、单元测试、冒烟、界面布局、对照、渲染基线与热路径检查依次执行 |
+
+## 性能与画质
+
+- 设备像素比锁在 `min(devicePixelRatio, 2)`，自动降档时再乘 0.75 / 0.5。
+- 物理用 1/120 秒固定步长加累加器，渲染按帧插值；主循环与物理步进不创建临时对象，由 `bun run test:hot` 把关。
+- 云朵与远山各自合成一个 `InstancedMesh`，远景的绘制调用从几十次降到两次。
+- 画质档位：泛光 → 调色 → 直出 → 分辨率 75% → 分辨率 50%。起始档位按设备能力选；连续 90 帧慢于 22 ms 降一档，降了没变快就退回上一档并锁定。
+- 地址栏参数：`?post=off|grade|bloom`、`?scale=0.5..1`（指定后关闭自动降档）、`?auto=0`、`?fps=1`（帧率浮层）。
+- 画面与 1.0 的黄金画面逐像素比对（`bun run test:render`），容差：单通道差 > 8 的像素不超过 0.1%，最大差不超过 64。
 
 ## 目录
 
@@ -52,7 +63,7 @@ bun run dev        # Vite 开发服务器（热更新），默认 http://127.0.0
 ```bash
 bun run check     # 提交前必跑：类型检查 + lint
 bun run format    # 统一格式
-bun run ci        # 完整流水线：类型检查、lint、构建、关卡校验、单测、冒烟、界面布局、对照
+bun run ci        # 完整流水线：类型检查、lint、构建、关卡校验、单测、冒烟、界面布局、对照、渲染基线、热路径检查
 bun run preview   # 预览构建产物（http://127.0.0.1:4173）
 ```
 

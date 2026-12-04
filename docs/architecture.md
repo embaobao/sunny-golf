@@ -19,6 +19,10 @@
 | 组件库 | `packages/ui/src/**` | 工厂函数组件、设计令牌与状态容器，不依赖 core 与 levels |
 | AudioManager | `apps/game/src/audio.ts` | Web Audio 合成音效 |
 | Game | `apps/game/src/game.ts` | 主循环、流程调度、计分 |
+| RenderPipeline | `apps/game/src/render-pipeline.ts` | 渲染管线：直出 / 调色 / 泛光，离屏缓冲与多重采样 |
+| perf-core | `apps/game/src/perf-core.ts` | 画质档位链、自动降档、地址栏参数与起始档位的纯逻辑（可在 Bun 里单测） |
+| Quality | `apps/game/src/quality.ts` | 画质档位的接线：设备能力、渲染管线、每帧帧时间、降档提示 |
+| Perf | `apps/game/src/perf.ts` | 帧率浮层（`?fps=1`） |
 | 关卡数据 | `packages/levels/src/*.json` | 三个球场包，浏览器产物只带数据、不带校验器 |
 
 ## 界面层
@@ -56,3 +60,11 @@ boot → menu → aiming → charging → ballFlying → ballRolling →（penal
 ## 类型
 
 四个包都是严格模式 TypeScript（`tsconfig.base.json`）：`strict`、`verbatimModuleSyntax`、`noUnusedLocals`、`noUnusedParameters`。类型标注只影响编译期，不改变运行时行为，浏览器产物大小与 1.0 保持一致。
+
+## 渲染管线与画质档位
+
+`RenderPipeline` 包住 `WebGLRenderer`：直出（off）直接渲染到画布，与 1.0 完全一致；调色（grade）把场景画进带多重采样抗锯齿的离屏缓冲，再做饱和度与暗角；泛光（bloom）在调色前加一层泛光，不支持半浮点渲染目标的设备自动回退到调色。离屏缓冲与各个通道在第一次用到后期处理时才创建。一帧可能包含多个通道，绘制统计由管线手动清零。
+
+画质档位是一条链：泛光 → 调色 → 直出 → 直出 ×0.75 → 直出 ×0.5。起始档位由 `perf-core.ts` 的 `initialLevel()` 按设备能力选（内存 ≤ 2 GB 或核心 ≤ 2 → 直出，移动端 → 调色，桌面端内存或核心 ≥ 8 → 泛光）。`createAutoQuality()` 每帧收一个帧时间：连续 90 帧慢于 22 ms 降一档；降档后观察 240 帧，平均帧时间没降到原来的 92% 以下就退回上一档并锁定（瓶颈不在画质）；超过 250 ms 的帧（切后台）不计入。`Quality` 负责接线：读地址栏参数、初始化管线、每帧把帧时间交给降档器、降档时提示玩家。指定 `?post=` 或 `?scale=` 时关闭自动降档。
+
+判定逻辑与渲染、DOM 完全隔离，所以 `apps/game/tests/perf-core.test.ts` 能在 Bun 里直接测。`?fps=1` 打开帧率浮层，显示帧率、帧时间、后期档位、像素比与绘制调用。
