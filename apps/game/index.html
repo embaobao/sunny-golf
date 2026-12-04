@@ -12,161 +12,23 @@
 <!--
   晴空高尔夫 3D —— 单文件移动端 3D 高尔夫游戏
   · 仅依赖 Three.js（npm 依赖，构建时打进产物），所有模型 / 材质 / 贴图 / 音效均由代码生成
-  · 模块划分：Config / GameState / SceneManager / CourseBuilder / BallPhysics /
-              CameraController / InputController / UIManager / AudioManager / Game
-              （另有 Utils、Effects、AimGuide 三个辅助模块）
+  · 界面由 src/ui/ 下的原生组件在运行时创建，样式来自 src/styles.css（Tailwind CSS 4 与设计令牌）
   · 源码按模块拆分在 src/，Vite 构建产物是单个 dist/index.html
 -->
 <link rel="stylesheet" href="/src/styles.css" />
 </head>
 <body>
 <canvas id="scene" tabindex="-1" aria-label="3D 高尔夫球场"></canvas>
+<div id="ui-root"></div>
 
-<!-- ================= HUD ================= -->
-<div id="hud" class="hud">
-  <header class="hud-top">
-    <div class="glass hole-card">
-      <div class="hole-card__title">
-        <span id="hud-hole">第 1 洞</span>
-        <span class="hole-card__par">标准杆 <b id="hud-par">3</b></span>
-      </div>
-      <div class="hole-card__stats">
-        <div><small>本洞</small><b id="hud-strokes">0</b></div>
-        <div><small>总计</small><b id="hud-total">0</b></div>
-        <div><small>距洞</small><b id="hud-dist">—</b></div>
-      </div>
-    </div>
-    <div class="hud-actions">
-      <button id="btn-view" class="glass icon-btn" type="button" aria-label="切换视角">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
-        <span id="btn-view-label">俯视</span>
-      </button>
-      <button id="btn-sound" class="glass icon-btn" type="button" aria-label="音效开关">
-        <svg class="is-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5H4z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
-        <svg class="is-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
-        <span>音效</span>
-      </button>
-      <button id="btn-pause" class="glass icon-btn" type="button" aria-label="暂停">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13M15.5 5.5v13"/></svg>
-        <span>暂停</span>
-      </button>
-    </div>
-  </header>
-
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
-
-  <footer class="hud-bottom">
-    <div id="hint" class="glass hint-pill"><i>↓</i><span id="hint-text">上半屏拖动转视角 · 下半屏按住下拉蓄力</span></div>
-    <div class="glass power-card">
-      <span class="power-card__label">力度</span>
-      <div class="power-bar"><div id="power-fill" class="power-bar__fill"></div></div>
-      <span id="power-value" class="power-card__value">0%</span>
-    </div>
-    <div id="club-bar" class="glass club-bar" role="radiogroup" aria-label="球杆选择">
-      <button class="club-btn" type="button" role="radio" data-club="driver" aria-checked="true"><b>木杆</b><small>1W · 远距</small></button>
-      <button class="club-btn" type="button" role="radio" data-club="iron" aria-checked="false"><b>铁杆</b><small>7I · 高抛</small></button>
-      <button class="club-btn" type="button" role="radio" data-club="putter" aria-checked="false"><b>推杆</b><small>PT · 贴地</small></button>
-    </div>
-  </footer>
-</div>
-
-<!-- 蓄力橡皮筋 -->
-<svg id="aim-overlay" class="aim-overlay" aria-hidden="true">
-  <line id="aim-band-shadow" class="aim-band-shadow" x1="0" y1="0" x2="0" y2="0" />
-  <line id="aim-band" class="aim-band" x1="0" y1="0" x2="0" y2="0" />
-  <circle id="aim-anchor" class="aim-anchor" r="13" cx="0" cy="0" />
-  <circle id="aim-knob" class="aim-knob" r="24" cx="0" cy="0" />
-  <circle id="aim-knob-core" class="aim-knob-core" r="9" cx="0" cy="0" />
-</svg>
-
-<div id="flash" class="flash"></div>
-<div id="fade" class="fade"></div>
-
-<!-- ================= 开始界面 ================= -->
-<section id="screen-start" class="screen screen--clear" aria-labelledby="start-title">
-  <div class="start-wrap">
-    <div class="start-head">
-      <p class="start-kicker">SUNNY GOLF · 3D</p>
-      <h1 id="start-title" class="title">晴空高尔夫</h1>
-      <p class="start-sub">三洞巡回 · 触控挥杆 · 真实弹道</p>
-    </div>
-    <div class="glass start-card">
-      <ol class="howto">
-        <li><b>瞄准</b><span>在上半屏左右拖动，转动视角对准球洞</span></li>
-        <li><b>蓄力</b><span>在下半屏按住并向后拉，拉得越长力度越大</span></li>
-        <li><b>击球</b><span>松手挥杆；拉回起点可取消</span></li>
-      </ol>
-      <button id="btn-start" class="btn-primary" type="button">开始挥杆</button>
-    </div>
-  </div>
-</section>
-
-<!-- ================= 暂停 ================= -->
-<section id="screen-pause" class="screen" aria-labelledby="pause-title">
-  <div class="panel">
-    <p class="panel__kicker">PAUSED</p>
-    <h2 id="pause-title" class="panel__title">已暂停</h2>
-    <div class="panel__actions">
-      <button id="btn-resume" class="btn-primary" type="button">继续比赛</button>
-      <button id="btn-help" class="btn-ghost" type="button">玩法说明</button>
-      <button id="btn-restart-pause" class="btn-ghost" type="button">重新开始</button>
-    </div>
-  </div>
-</section>
-
-<!-- ================= 玩法说明 ================= -->
-<section id="screen-help" class="screen" aria-labelledby="help-title">
-  <div class="panel">
-    <p class="panel__kicker">HOW TO PLAY</p>
-    <h2 id="help-title" class="panel__title">玩法说明</h2>
-    <ul class="help-list">
-      <li><b>视角</b><span>在上半屏拖动可转动视角，瞄准线会跟着转；右上角可切换「俯视 / 跟随」。</span></li>
-      <li><b>击球</b><span>在下半屏按住并向后拉：拉的方向决定击球方向（反向），拉的长度决定力度。松手击球，拉回起点取消。虚线会实时预览弹道与落点。</span></li>
-      <li><b>球杆</b><span>木杆打得远、铁杆弧度高、推杆贴地滚。果岭上推杆时，预览线就是滚动路线。</span></li>
-      <li><b>规则</b><span>落水或出界罚 1 杆并回到上一杆位置；沙坑、长草会拖慢球速。每洞最多 10 杆。</span></li>
-    </ul>
-    <p class="help-keys">桌面端：<kbd>←</kbd> <kbd>→</kbd> 转动视角 · <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> 换杆 · <kbd>V</kbd> 切换视角 · <kbd>M</kbd> 静音 · <kbd>Esc</kbd> 暂停</p>
-    <div class="panel__actions"><button id="btn-help-close" class="btn-primary" type="button">知道了</button></div>
-  </div>
-</section>
-
-<!-- ================= 单洞成绩 ================= -->
-<section id="screen-hole" class="screen" aria-labelledby="hole-title">
-  <div class="panel">
-    <p id="hole-kicker" class="panel__kicker">第 1 洞 · 标准杆 3</p>
-    <h2 id="hole-title" class="panel__title">标准杆</h2>
-    <div class="score-row">
-      <div><small>本洞杆数</small><b id="hole-strokes">3</b></div>
-      <div><small>标准杆</small><b id="hole-par">3</b></div>
-      <div><small>累计</small><b id="hole-total">3</b></div>
-    </div>
-    <div class="panel__actions"><button id="btn-next" class="btn-primary" type="button">下一洞</button></div>
-  </div>
-</section>
-
-<!-- ================= 总结算 ================= -->
-<section id="screen-summary" class="screen" aria-labelledby="summary-title">
-  <div class="panel">
-    <p class="panel__kicker">三洞巡回赛 · 完赛</p>
-    <h2 id="summary-title" class="panel__title">总杆数 12</h2>
-    <p id="summary-rel" class="panel__text">平标准杆</p>
-    <table class="summary-table">
-      <thead><tr><th>球洞</th><th>标准杆</th><th>杆数</th><th>成绩</th></tr></thead>
-      <tbody id="summary-body"></tbody>
-    </table>
-    <p id="summary-best" class="summary-best"></p>
-    <div class="panel__actions"><button id="btn-restart" class="btn-primary" type="button">重新开始</button></div>
-  </div>
-</section>
-
-<!-- ================= 启动画面 ================= -->
+<!-- ================= 启动画面（静态 DOM，脚本加载前就能显示） ================= -->
 <div id="boot" class="boot">
   <div>
     <p class="boot__title">晴空高尔夫</p>
     <div id="boot-bar" class="boot__bar"></div>
     <p id="boot-status" class="boot__status">正在加载 3D 引擎…</p>
     <div id="boot-error" class="boot__error" hidden></div>
-    <button id="boot-retry" class="btn-ghost boot__retry" type="button" hidden>重新加载</button>
+    <button id="boot-retry" class="boot__retry" type="button" hidden>重新加载</button>
   </div>
 </div>
 

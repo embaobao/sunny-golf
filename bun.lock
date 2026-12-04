@@ -18,6 +18,7 @@
       "dependencies": {
         "@sunny-golf/core": "workspace:*",
         "@sunny-golf/levels": "workspace:*",
+        "@sunny-golf/ui": "workspace:*",
         "three": "0.160.0",
       },
       "devDependencies": {

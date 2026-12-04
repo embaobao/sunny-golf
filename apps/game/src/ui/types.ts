@@ -1,0 +1,64 @@
+export type ScreenName = "start" | "pause" | "help" | "hole" | "summary";
+export type ToastTone = "info" | "good" | "bad";
+export type ViewMode = "follow" | "top";
+
+/** 按钮回调：由 Game 提供 */
+export interface UIHandlers {
+  onStart(): void;
+  onNext(): void;
+  onRestart(): void;
+  onResume(): void;
+  onPause(): void;
+  onHelp(): void;
+  onHelpClose(): void;
+  onToggleView(): void;
+  onToggleSound(): void;
+  onClub(id: string): void;
+}
+
+/** 单洞成绩面板的数据 */
+export interface HolePanelData {
+  index: number;
+  name: string;
+  par: number;
+  strokes: number;
+  title: string;
+  total: number;
+  isLast: boolean;
+}
+
+export interface SummaryRow {
+  name: string;
+  par: number;
+  strokes: number;
+  diff: number;
+  tag: string;
+}
+
+/** 总结算面板的数据 */
+export interface SummaryData {
+  rows: SummaryRow[];
+  total: number;
+  parTotal: number;
+  diff: number;
+  bestText: string;
+}
+
+export interface ToastData {
+  id: number;
+  title: string;
+  sub: string;
+  tone: ToastTone;
+  duration: number;
+  /** 是否正在显示；隐藏时保留数据，退场过渡里文字不消失 */
+  on: boolean;
+}
+
+/** 蓄力橡皮筋：起点 (sx, sy)、当前点 (cx, cy) 与力度 */
+export interface AimOverlayData {
+  sx: number;
+  sy: number;
+  cx: number;
+  cy: number;
+  power: number;
+}

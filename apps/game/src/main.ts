@@ -85,8 +85,8 @@ window.SunnyGolf = {
 };
 
 async function boot(): Promise<void> {
-  UIManager.init();
   try {
+    UIManager.init();
     UIManager.setBootStatus("正在生成球场…");
     // 先让浏览器把提示画出来，再做同步的初始化
     await new Promise((resolve) => requestAnimationFrame(() => window.setTimeout(resolve, 0)));

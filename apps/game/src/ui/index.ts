@@ -1,0 +1,150 @@
+import { clamp } from "@sunny-golf/core";
+import { createApp } from "./app";
+import { bootDone, bootError, initBoot, setBootStatus } from "./boot";
+import { byId } from "./dom";
+import { createHot } from "./hot";
+import { createUIStore } from "./store";
+import type {
+  AimOverlayData,
+  HolePanelData,
+  ScreenName,
+  SummaryData,
+  ToastTone,
+  UIHandlers,
+  ViewMode,
+} from "./types";
+
+export { byId } from "./dom";
+export type * from "./types";
+
+/* =========================================================
+ * UIManager —— HUD 与面板
+ *     对外接口与 1.0 完全一致：Game 只调用这里，不关心界面怎么实现。
+ *     低频状态（面板、球杆、提示、成绩）写进 store，由组件订阅；
+ *     高频数值（距离、力度、蓄力橡皮筋、杆数）走 hot 通道，直接写节点。
+ * ========================================================= */
+export const UIManager = (() => {
+  const store = createUIStore();
+  const hot = createHot();
+  let mounted = false;
+  let toastSeq = 0;
+  let flashSeq = 0;
+
+  function init() {
+    if (mounted) return;
+    mounted = true;
+    initBoot();
+    createApp(byId("ui-root"), store, hot);
+  }
+
+  function bind(handlers: UIHandlers) {
+    store.setState({ handlers });
+  }
+
+  /* ---------- HUD ---------- */
+  function setHudVisible(visible: boolean) {
+    store.setState({ hudVisible: visible });
+  }
+
+  function setHoleInfo(index: number, par: number) {
+    store.setState({ hole: { index, par } });
+  }
+
+  function setStrokes(strokes: number, total: number) {
+    hot.publish("strokes", strokes);
+    hot.publish("total", total);
+  }
+
+  function setDistance(meters: number) {
+    hot.publish("distance", meters);
+  }
+
+  function setClub(clubId: string) {
+    store.setState({ clubId });
+  }
+
+  /** 球杆按钮是否可点（球在运动时锁定） */
+  function setClubEnabled(enabled: boolean) {
+    store.setState({ clubEnabled: enabled });
+  }
+
+  function setPower(power: number) {
+    hot.publish("power", clamp(power, 0, 1));
+  }
+
+  function setHint(text: string, visible: boolean) {
+    store.setState((s) => ({ hint: { text: text || s.hint.text, visible } }));
+  }
+
+  /** 屏幕中上方的事件提示 */
+  function toast(title: string, sub = "", tone: ToastTone = "info", duration = 2200) {
+    store.setState({ toast: { id: ++toastSeq, title, sub, tone, duration, on: true } });
+  }
+
+  function hideToast() {
+    store.setState((s) => (s.toast ? { toast: { ...s.toast, on: false } } : s));
+  }
+
+  /** 全屏闪光 */
+  function flash(color: string) {
+    store.setState({ flash: { id: ++flashSeq, color } });
+  }
+
+  function fade(on: boolean) {
+    store.setState({ fade: on });
+  }
+
+  /** 蓄力橡皮筋；传 null 隐藏 */
+  function setAimOverlay(data: AimOverlayData | null) {
+    hot.publish("aim", data);
+  }
+
+  function setViewMode(mode: ViewMode) {
+    store.setState({ viewMode: mode });
+  }
+
+  function setMuted(muted: boolean) {
+    store.setState({ muted });
+  }
+
+  /* ---------- 面板 ---------- */
+  function setScreen(name: ScreenName, open: boolean) {
+    store.setState((s) => ({ screens: { ...s.screens, [name]: open } }));
+  }
+
+  /** 单洞成绩面板 */
+  function showHolePanel(d: HolePanelData) {
+    store.setState((s) => ({ holePanel: d, screens: { ...s.screens, hole: true } }));
+  }
+
+  /** 总结算面板 */
+  function showSummary(d: SummaryData) {
+    store.setState((s) => ({ summary: d, screens: { ...s.screens, summary: true } }));
+  }
+
+  return {
+    init,
+    bind,
+    setHudVisible,
+    setHoleInfo,
+    setStrokes,
+    setDistance,
+    setClub,
+    setClubEnabled,
+    setPower,
+    setHint,
+    toast,
+    hideToast,
+    flash,
+    fade,
+    setAimOverlay,
+    setViewMode,
+    setMuted,
+    setScreen,
+    showHolePanel,
+    showSummary,
+    setBootStatus,
+    bootDone,
+    bootError,
+  };
+})();
