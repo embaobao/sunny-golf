@@ -9,6 +9,7 @@ import {
 } from "@sunny-golf/core";
 import * as THREE from "three";
 import { Config } from "../config";
+import { Animals } from "./animals";
 
 const T = Config.TERRAIN;
 
@@ -661,11 +662,14 @@ export function build(def: HoleDef, index: number): GameCourse {
   buildStakes(course, group, own);
 
   course.group = group;
+  // 小动物：实例网格挂在球场组下，随洞一起销毁（共享的几何体与材质不释放）
+  Animals.build(course, group);
   course.dispose = (): void => {
     for (let i = 0; i < own.geo.length; i++) own.geo[i].dispose();
     for (let i = 0; i < own.mat.length; i++) own.mat[i].dispose();
     for (let i = 0; i < own.inst.length; i++) own.inst[i].dispose();
     own.geo.length = own.mat.length = own.inst.length = 0;
+    Animals.dispose();
   };
   return course;
 }

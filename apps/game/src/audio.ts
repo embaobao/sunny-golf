@@ -158,6 +158,29 @@ export const AudioManager = (() => {
       tone({ type: "square", freq: 330, dur: 0.16, gain: 0.12 });
       tone({ type: "square", freq: 247, dur: 0.26, gain: 0.12, delay: 0.17 });
     },
+    // 小动物被惊扰时的四种反应音
+    duck() {
+      // 鸭子：两声沙哑的低鸣
+      tone({ type: "sawtooth", freq: 330, to: 190, dur: 0.14, gain: 0.2 });
+      tone({ type: "sawtooth", freq: 300, to: 170, dur: 0.12, gain: 0.16, delay: 0.17 });
+      noise({ type: "bandpass", freq: 1100, to: 520, dur: 0.16, gain: 0.1, q: 1.4 });
+    },
+    rabbit() {
+      // 兔子：短促的高音吱声
+      tone({ type: "triangle", freq: 880, to: 1480, dur: 0.07, gain: 0.15 });
+      tone({ type: "triangle", freq: 760, to: 1220, dur: 0.06, gain: 0.11, delay: 0.09 });
+    },
+    squirrel() {
+      // 松鼠：连串的碎碎叫
+      tone({ type: "square", freq: 1500, to: 2100, dur: 0.045, gain: 0.09 });
+      tone({ type: "square", freq: 1700, to: 2300, dur: 0.04, gain: 0.08, delay: 0.06 });
+      tone({ type: "square", freq: 1600, to: 2000, dur: 0.05, gain: 0.07, delay: 0.12 });
+    },
+    bird() {
+      // 鸟：两声清脆的啁啾
+      tone({ type: "sine", freq: 2100, to: 2900, dur: 0.09, gain: 0.15 });
+      tone({ type: "sine", freq: 2600, to: 1900, dur: 0.1, gain: 0.13, delay: 0.12 });
+    },
     hole() {
       [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
         tone({ type: "triangle", freq: f, dur: 0.32, gain: 0.3, delay: i * 0.09 });

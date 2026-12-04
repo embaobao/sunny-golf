@@ -7,6 +7,7 @@ import {
   damp,
   lerp,
   type PhysicsEvent,
+  REWARD,
   type SurfaceKey,
   totalStars,
   wrapAngle,
@@ -21,6 +22,8 @@ import { type CameraContext, CameraController } from "./camera";
 import { type ClubContext, ClubModel } from "./club";
 import { Confetti } from "./confetti";
 import { Config } from "./config";
+import { Animals } from "./course/animals";
+import { ANIMAL_LABEL, type AnimalKind } from "./course/animals-layout";
 import { CourseBuilder, type GameCourse } from "./course/index";
 import { type BurstOptions, Effects } from "./effects";
 import { hitStopDuration, slowmoTarget, traumaForHit } from "./feel-core";
@@ -491,6 +494,8 @@ export const Game = (() => {
     CameraController.init(SceneManager.camera);
     ClubModel.init(SceneManager.scene);
     ClubModel.setClub(clubId);
+    // 小动物被惊扰时由这里发金币与音效
+    Animals.setHandler(onAnimalStartle);
     Quality.init(); // 画质档位：读取设备能力与地址栏参数，初始化渲染管线
 
     UIManager.bind({
@@ -644,6 +649,17 @@ export const Game = (() => {
     updateBallView(simDt);
     updateAim();
 
+    // 小动物：球速够快又靠近某只动物时惊扰它（动物不参与物理）
+    const ballBody = BallPhysics.ball;
+    Animals.update(
+      simDt,
+      time,
+      ballBody.x,
+      ballBody.y,
+      ballBody.z,
+      Math.hypot(ballBody.vx, ballBody.vy, ballBody.vz),
+    );
+
     // 球杆：后拉 → 下挥 → 随挥；到达接触点时给出球初速度。
     // 只在蓄力与下挥时锚定球的当前位置；击球后球杆留在接触位置，不跟着球飞。
     if (GameState.is(S.CHARGING)) {
@@ -723,6 +739,8 @@ export const Game = (() => {
     Confetti.update(simDt);
     // 风粒子只在开局后显示：菜单画面必须逐像素不变；盒子以镜头注视点为中心
     Wind.setPlaying(GameState.current !== S.MENU);
+    // 小动物同理：菜单状态既不显示也不更新
+    Animals.setPlaying(GameState.current !== S.MENU);
     Wind.update(
       simDt,
       SceneManager.camera,
@@ -1229,6 +1247,41 @@ export const Game = (() => {
     }
   }
 
+  /**
+   * 动物被惊扰：加金币、播音效、弹提示。
+   * 每只动物每洞只算一次（惊扰判定在 course/animals 里做）。
+   * 动物不参与物理，这里只动奖励与反馈。
+   */
+  function onAnimalStartle(kind: AnimalKind, x: number, y: number, z: number): void {
+    AudioManager.play(kind);
+    const profile = getProfile();
+    profile.coins += REWARD.animal;
+    profile.stats.animals += 1;
+    saveProfile();
+    roundCoins += REWARD.animal;
+    UIManager.setCoins(profile.coins);
+    UIManager.toast(ANIMAL_LABEL[kind] + "受惊！", "+" + REWARD.animal + " 金币", "good", 1500);
+    // 鸭子扑水：溅起一小片水花
+    if (kind === "duck") {
+      const o = burstOpts;
+      o.x = x;
+      o.y = y;
+      o.z = z;
+      o.count = 12;
+      o.colors = COLORS.water;
+      o.speed = 2.2;
+      o.up = 3.2;
+      o.spread = 0.7;
+      o.size = 0.14;
+      o.life = 0.6;
+      o.gravity = 12;
+      o.drag = 0.6;
+      o.radius = 0.25;
+      o.soft = 0.4;
+      Effects.burst(o);
+    }
+  }
+
   /** 落水 / 出界：罚杆并回到上一杆的位置 */
   function onPenalty(kind: "water" | "ob"): void {
     GameState.go(S.PENALTY);
@@ -1454,6 +1507,7 @@ export const Game = (() => {
     SpeedLines.clear();
     Confetti.clear();
     Wind.clear();
+    Animals.reset();
   }
 
   /** 反馈层状态快照（调试 / 自动化测试用） */
@@ -1513,6 +1567,36 @@ export const Game = (() => {
     GameState.force(S.BALL_ROLLING);
   }
 
+  /**
+   * 仅供自动化测试：把球放到某只动物旁边并给一个够快的速度，
+   * 让"球从动物身边经过"这条真实路径被触发（惊扰判定走的是运行时逻辑）。
+   * 注意：水上的鸭子没法这样靠近（球会落水），那种情况用 startle 强制惊扰。
+   */
+  function placeBallNearAnimal(kind: AnimalKind): boolean {
+    const a = Animals.probeAnimal(kind);
+    if (!a.found) return false;
+    const b = BallPhysics.ball;
+    // 从动物的西侧放球、往东冲：距离在惊扰阈值内
+    const dx = a.x - 3;
+    const dz = a.z;
+    b.x = b.px = dx;
+    b.z = b.pz = dz;
+    b.y = b.py = course.heightAt(dx, dz) + P.ballRadius;
+    b.vx = 6;
+    b.vy = 0;
+    b.vz = 0;
+    b.mode = "roll";
+    b.time = 0;
+    b.restTimer = 0;
+    b.bounces = 0;
+    b.landed = true;
+    b.cupPass = false;
+    b.inCanopy = false;
+    b.result = "";
+    GameState.force(S.BALL_ROLLING);
+    return true;
+  }
+
   /** 立即渲染一帧 */
   function renderNow(): void {
     SceneManager.render();
@@ -1557,6 +1641,15 @@ export const Game = (() => {
       renderNow: renderNow,
       feel: feel,
       puttToHole: puttToHole,
+      /** 小动物的调试钩子（仅供自动化测试） */
+      animals: {
+        counts: () => Animals.counts,
+        total: () => Animals.total,
+        visible: () => Animals.visible,
+        probe: (kind: AnimalKind) => Animals.probeAnimal(kind),
+        startle: (kind: AnimalKind) => Animals.startleFirst(kind),
+        placeBallNear: (kind: AnimalKind) => placeBallNearAnimal(kind),
+      },
       get course(): GameCourse {
         return course;
       },

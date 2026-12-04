@@ -27,8 +27,14 @@ export function createCoinPill(store: UIStore): HTMLElement {
   );
   store.watch(
     (s) => s.coins,
-    (coins) => {
+    (coins, prev) => {
       value.textContent = String(coins);
+      // 金币变多时跳一下（惊扰小动物、结算奖励都会走到这里）
+      if (coins > prev) {
+        value.classList.remove("animate-bump");
+        void value.getBoundingClientRect().width;
+        value.classList.add("animate-bump");
+      }
     },
   );
   return el;

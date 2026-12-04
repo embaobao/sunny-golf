@@ -184,6 +184,44 @@ export const Config = {
     flagLambda: 4,
   },
 
+  /* ---------- 小动物 ---------- */
+  ANIMALS: {
+    /** 球速超过这个值 (m/s) 才可能惊扰动物 */
+    startleSpeed: 3,
+    /** 惊扰距离（米）：鸟 6、兔 4、鸭 3、松鼠 4 */
+    duckRadius: 3,
+    rabbitRadius: 4,
+    squirrelRadius: 4,
+    birdRadius: 6,
+    /** 兔子横向活动带与球道中线的最小距离（米）：中线留出安全距离，避免正对球道的杆误触发 */
+    rabbitClearance: 5,
+    /** 球道每多少米放一只兔子 */
+    rabbitPerMeters: 50,
+    /** 鸭子绕圈的半径占水池半径的比例 */
+    duckCircleRatio: 0.45,
+    /** 鸭子的游动速度（弧度 / 秒） */
+    duckSpeed: 0.26,
+    /** 兔子的跳跃速度（弧度 / 秒）与跳跃高度（米） */
+    rabbitSpeed: 1.9,
+    rabbitHop: 0.32,
+    /** 松鼠窜动的速度（弧度 / 秒）与活动半径（米） */
+    squirrelSpeed: 1.5,
+    squirrelRange: 0.9,
+    /** 鸟停在树上的高度比例（相对树冠球心） */
+    birdCanopyRatio: 0.92,
+    /** 蝴蝶数量（环境点缀，不惊扰也不给金币） */
+    butterflyCount: 3,
+    /** 蝴蝶的悬停高度（米）与活动半径（米） */
+    butterflyHover: 1.1,
+    butterflyRange: 2.2,
+    /** 受惊后的反应时长（秒） */
+    duckStartleTime: 1.2,
+    rabbitStartleTime: 1.6,
+    /** 松鼠上树要多久（秒）、鸟飞走要多久（秒） */
+    squirrelClimbTime: 0.9,
+    birdFlyTime: 2.6,
+  },
+
   /* ---------- 渲染 ---------- */
   RENDER: {
     maxPixelRatio: 2, // 限制高分屏像素比，保证手机帧率
