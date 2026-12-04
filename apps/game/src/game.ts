@@ -17,10 +17,12 @@ import { type CameraContext, CameraController } from "./camera";
 import { Config } from "./config";
 import { CourseBuilder, type GameCourse } from "./course/index";
 import { type BurstOptions, Effects } from "./effects";
+import { Haptics } from "./haptics";
 import { InputController } from "./input";
 import { Perf } from "./perf";
 import { Quality } from "./quality";
 import { SceneManager } from "./scene";
+import { applySettings, type GameSettings, loadSettings, saveSettings } from "./settings";
 import { GameState, type GameStateName } from "./state";
 import { type AimOverlayData, byId, UIManager } from "./ui";
 
@@ -49,6 +51,8 @@ interface AimState {
   sy: number;
   cx: number;
   cy: number;
+  /** 已经过的力度档位（0..4）：上行时跨档才振动 */
+  tickTier: number;
 }
 
 /** 进洞动画的状态 */
@@ -127,7 +131,9 @@ export const Game = (() => {
     sy: 0,
     cx: 0,
     cy: 0,
+    tickTier: 0,
   };
+  let settings!: GameSettings; // 玩家设置：启动时读取，之后每次切换立即保存
   let ballPos!: THREE.Vector3;
   let holePos!: THREE.Vector3;
   let rollAxis!: THREE.Vector3; // 延迟到 init() 中创建
@@ -426,7 +432,13 @@ export const Game = (() => {
       onClub: selectClub,
       onToggleView: toggleView,
       onToggleSound: toggleSound,
+      onToggleVibration: toggleVibration,
+      onToggleShake: toggleShake,
     });
+
+    // 启动时读取设置并应用到音效、振动与镜头震动
+    settings = loadSettings();
+    applySettings(settings);
 
     InputController.init(canvas, {
       canAim: () => !paused && GameState.is(S.AIMING),
@@ -717,6 +729,26 @@ export const Game = (() => {
     AudioManager.setMuted(!AudioManager.muted);
     UIManager.setMuted(AudioManager.muted);
     AudioManager.play("ui");
+    settings.muted = AudioManager.muted;
+    saveSettings(settings);
+  }
+
+  /** 振动反馈开关：关掉后不再调用 navigator.vibrate */
+  function toggleVibration(): void {
+    settings.vibration = !Haptics.enabled;
+    Haptics.setEnabled(settings.vibration);
+    UIManager.setVibration(settings.vibration);
+    AudioManager.play("ui");
+    saveSettings(settings);
+  }
+
+  /** 镜头震动开关 */
+  function toggleShake(): void {
+    settings.shake = !CameraController.shakeEnabled;
+    CameraController.setShakeEnabled(settings.shake);
+    UIManager.setShake(settings.shake);
+    AudioManager.play("ui");
+    saveSettings(settings);
   }
 
   function onKey(action: string, arg?: string): void {
@@ -743,6 +775,15 @@ export const Game = (() => {
 
   /* ---------- 击球手势 ---------- */
 
+  /** 力度档位：0 = 不到 25%，4 = 满力 */
+  function powerTier(power: number): number {
+    if (power >= 1) return 4;
+    if (power >= 0.75) return 3;
+    if (power >= 0.5) return 2;
+    if (power >= 0.25) return 1;
+    return 0;
+  }
+
   /** 蓄力橡皮筋：复用同一个数据对象，每次拖动只改字段 */
   const aimOverlay: AimOverlayData = { sx: 0, sy: 0, cx: 0, cy: 0, power: 0 };
 
@@ -762,6 +803,7 @@ export const Game = (() => {
     aim.baseYaw = CameraController.baseYaw; // 蓄力期间相机不转，基准方向固定
     aim.yaw = aim.baseYaw;
     aim.power = 0;
+    aim.tickTier = 0;
     previewDirty = true;
     AudioManager.unlock();
     GameState.go(S.CHARGING);
@@ -777,6 +819,10 @@ export const Game = (() => {
       dy = y - aim.sy;
     const length = Math.hypot(dx, dy);
     aim.power = clamp(length / InputController.maxPullPx(), 0, 1);
+    // 力度每跨过一档（25 / 50 / 75 / 100%）振一下，只在上行时
+    const tier = powerTier(aim.power);
+    if (tier > aim.tickTier) Haptics.play("tick");
+    aim.tickTier = tier;
     // 击球方向 = 拖动方向的反方向（弹弓手感）；拖动太短时不做方向修正
     aim.yaw = aim.baseYaw + (length > 8 ? Math.atan2(-dx, dy) : 0);
     previewDirty = true;
@@ -826,6 +872,7 @@ export const Game = (() => {
     const lofted = club.loftDeg > 0;
     AudioManager.play("swing", aim.power);
     AudioManager.play(lofted ? "hit" : "putt", aim.power);
+    Haptics.play(lofted ? "hit" : "putt", aim.power);
     const b = BallPhysics.ball;
     burstHit(b.x, b.y, b.z, aim.power);
 
@@ -847,6 +894,7 @@ export const Game = (() => {
           break;
         case "tree":
           AudioManager.play("tree");
+          Haptics.play("tree");
           burstTree(e.x, e.y, e.z);
           break;
         case "lipOut":
@@ -882,6 +930,8 @@ export const Game = (() => {
     const strength = clamp(e.speed / 18, 0.15, 1);
     if (e.surface === "sand") AudioManager.play("sand", strength);
     else if (e.speed > 2) AudioManager.play("bounce", e.speed);
+    // 落地振动：速度够快才有反馈，力度随速度从 0.25 涨到 1
+    if (e.speed > 4) Haptics.play("land", clamp(e.speed / 16, 0, 1));
     burstGround(e.x, y, e.z, e.surface as SurfaceKey, strength);
     if (e.type === "land" && e.speed > 6) {
       Effects.ring(e.x, y + 0.08, e.z, 0xffffff, 1.6 + strength * 1.6, 0.45);
@@ -906,6 +956,7 @@ export const Game = (() => {
 
     if (water) {
       AudioManager.play("water");
+      Haptics.play("water");
       const y = course.waterLevel + 0.1;
       burstWater(b.x, y, b.z);
       Effects.ring(b.x, y - 0.04, b.z, 0xffffff, 4.2, 0.9);
@@ -913,6 +964,7 @@ export const Game = (() => {
       ballHidden = true;
     } else {
       AudioManager.play("ob");
+      Haptics.play("ob");
       burstOb(b.x, b.y, b.z);
     }
 
@@ -938,6 +990,7 @@ export const Game = (() => {
     );
     UIManager.flash("rgba(255,255,255,0.5)");
     AudioManager.play("hole");
+    Haptics.play("holed");
     Effects.ring(h.x, h.y + 0.08, h.z, 0xffe45c, 5, 0.9);
     Effects.ring(h.x, h.y + 0.08, h.z, 0xffffff, 3, 0.6);
     burstHole(h.x, h.y + 0.3, h.z);

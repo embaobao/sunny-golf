@@ -107,6 +107,16 @@ export const UIManager = (() => {
     store.setState({ muted });
   }
 
+  /** 振动反馈开关 */
+  function setVibration(on: boolean) {
+    store.setState({ vibration: on });
+  }
+
+  /** 镜头震动开关 */
+  function setShake(on: boolean) {
+    store.setState({ shake: on });
+  }
+
   /* ---------- 面板 ---------- */
   function setScreen(name: ScreenName, open: boolean) {
     store.setState((s) => ({ screens: { ...s.screens, [name]: open } }));
@@ -140,6 +150,8 @@ export const UIManager = (() => {
     setAimOverlay,
     setViewMode,
     setMuted,
+    setVibration,
+    setShake,
     setScreen,
     showHolePanel,
     showSummary,

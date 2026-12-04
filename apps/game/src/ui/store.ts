@@ -1,5 +1,6 @@
 import { CLUBS } from "@sunny-golf/core";
 import { createStore, type Store } from "@sunny-golf/ui";
+import { Haptics } from "../haptics";
 import type {
   HolePanelData,
   ScreenName,
@@ -30,6 +31,12 @@ export interface UIState {
   hint: { text: string; visible: boolean };
   viewMode: ViewMode;
   muted: boolean;
+  /** 振动反馈是否开启（玩家的设置） */
+  vibration: boolean;
+  /** 镜头震动是否开启（玩家的设置） */
+  shake: boolean;
+  /** 设备是否支持振动（与玩家的设置无关） */
+  vibrationSupported: boolean;
   screens: Record<ScreenName, boolean>;
   holePanel: HolePanelData | null;
   summary: SummaryData | null;
@@ -56,6 +63,9 @@ export function createUIStore(): UIStore {
     hint: { text: "上半屏拖动转视角 · 下半屏按住下拉蓄力", visible: false },
     viewMode: "follow",
     muted: false,
+    vibration: true,
+    shake: true,
+    vibrationSupported: Haptics.supported,
     screens: { start: false, pause: false, help: false, hole: false, summary: false },
     holePanel: null,
     summary: null,

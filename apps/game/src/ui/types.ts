@@ -13,6 +13,8 @@ export interface UIHandlers {
   onHelpClose(): void;
   onToggleView(): void;
   onToggleSound(): void;
+  onToggleVibration(): void;
+  onToggleShake(): void;
   onClub(id: string): void;
 }
 

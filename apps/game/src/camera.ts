@@ -33,6 +33,7 @@ export const CameraController = (() => {
   let orbit = 0; // 菜单 / 进洞时的环绕角
   let ready = false; // false 时下一帧直接就位（不插值）
   let topHeight = 0;
+  let shakeEnabled = true; // 镜头震动开关（震动的计算由后续里程碑补上）
   let pos!: THREE.Vector3;
   let look!: THREE.Vector3;
   let tPos!: THREE.Vector3;
@@ -82,6 +83,11 @@ export const CameraController = (() => {
   }
   function snap(): void {
     ready = false;
+  }
+
+  /** 镜头震动开关：关掉后任何震动请求都不生效 */
+  function setShakeEnabled(on: boolean): void {
+    shakeEnabled = !!on;
   }
 
   /** 把随时间累积的量复位（渲染基线用） */
@@ -194,10 +200,14 @@ export const CameraController = (() => {
     alignTo: alignTo,
     setMode: setMode,
     toggleMode: toggleMode,
+    setShakeEnabled: setShakeEnabled,
     snap: snap,
     resetMotion: resetMotion,
     get mode(): "follow" | "top" {
       return mode;
+    },
+    get shakeEnabled(): boolean {
+      return shakeEnabled;
     },
     get baseYaw(): number {
       return baseYaw;

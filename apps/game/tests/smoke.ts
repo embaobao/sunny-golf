@@ -155,6 +155,31 @@ const openTitles = () =>
 await page.getByRole("button", { name: "暂停" }).click();
 await page.waitForSelector('[data-slot="screen"][data-open="true"] [data-slot="panel"]');
 expect((await openTitles()).join(",") === "已暂停", "暂停面板应打开");
+
+/* ---------- 暂停面板里的设置开关 ---------- */
+const switches = await page.evaluate(() => {
+  const panel = document.querySelector(
+    '[data-slot="screen"][data-open="true"] [data-slot="panel"]',
+  );
+  const list = Array.from(panel?.querySelectorAll('[role="switch"]') ?? []);
+  return {
+    count: list.length,
+    labels: list.map((el) => el.getAttribute("aria-label")),
+    checked: list.map((el) => el.getAttribute("aria-checked")),
+  };
+});
+expect(switches.count === 3, "暂停面板应有 3 个设置开关，实际 " + switches.count);
+expect(
+  (switches.labels ?? []).join(",") === "音效,振动,镜头震动",
+  "设置开关应依次是音效 / 振动 / 镜头震动，实际 " + JSON.stringify(switches.labels),
+);
+expect(
+  (switches.checked ?? []).join(",") === "true,true,true",
+  "默认三个开关都应打开，实际 " + JSON.stringify(switches.checked),
+);
+const vibrationSwitch = page.locator('[role="switch"][aria-label="振动"]');
+await vibrationSwitch.click();
+expect((await vibrationSwitch.getAttribute("aria-checked")) === "false", "点振动开关后应关闭");
 await page.getByRole("button", { name: "玩法说明" }).click();
 expect((await openTitles()).join(",") === "已暂停,玩法说明", "玩法说明应叠在暂停面板上");
 await page.getByRole("button", { name: "知道了" }).click();
@@ -216,6 +241,31 @@ expect(summary.title === "总杆数 13", "总结算标题 " + summary.title);
 expect(summary.rows === 4, "总结算表格应为 3 洞 + 合计，实际 " + summary.rows);
 expect((summary.total ?? "").includes("合计"), "最后一行应为合计 " + summary.total);
 expect(summary.best === "刷新个人最佳！", "个人最佳文案 " + summary.best);
+
+/* ---------- 设置持久化：刷新后仍然保持 ---------- */
+await page.reload();
+await page.waitForFunction(
+  () => {
+    const G = window.SunnyGolf;
+    return !!(G?.Game._debug.course && G.Game.getSnapshot().state === "menu");
+  },
+  null,
+  { timeout: 30000 },
+);
+await page.getByRole("button", { name: "开始挥杆" }).click();
+await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "aiming", null, {
+  timeout: 15000,
+});
+await page.getByRole("button", { name: "暂停" }).click();
+await page.waitForSelector('[data-slot="screen"][data-open="true"] [data-slot="panel"]');
+const persisted = await page.evaluate(() => {
+  const panel = document.querySelector(
+    '[data-slot="screen"][data-open="true"] [data-slot="panel"]',
+  );
+  const sw = panel?.querySelector('[role="switch"][aria-label="振动"]');
+  return sw?.getAttribute("aria-checked") ?? null;
+});
+expect(persisted === "false", "刷新后振动开关应保持关闭，实际 " + persisted);
 
 await browser.close();
 if (problems.length) {
