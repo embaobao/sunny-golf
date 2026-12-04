@@ -1,0 +1,5 @@
+node_modules/
+public/
+golf-deploy/
+*.log
+.DS_Store

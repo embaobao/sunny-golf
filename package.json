@@ -1,0 +1,22 @@
+{
+  "name": "sunny-golf",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "晴空高尔夫 3D —— 移动端可玩的 3D 高尔夫游戏",
+  "scripts": {
+    "build": "bun run tools/build.mjs",
+    "dev": "bun run tools/serve.mjs",
+    "check:levels": "bun run tools/check-levels.mjs",
+    "test": "bun test",
+    "test:smoke": "bun run tests/smoke.mjs",
+    "test:parity": "bun run tests/parity.mjs",
+    "ci": "bun run build && bun run check:levels && bun test && bun run test:smoke"
+  },
+  "dependencies": {
+    "three": "0.160.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.0"
+  }
+}
