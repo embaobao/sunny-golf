@@ -4,19 +4,27 @@
   "private": true,
   "type": "module",
   "description": "晴空高尔夫 3D —— 移动端可玩的 3D 高尔夫游戏",
+  "workspaces": ["apps/*", "packages/*"],
   "scripts": {
-    "build": "bun run tools/build.mjs",
-    "dev": "bun run tools/serve.mjs",
-    "check:levels": "bun run tools/check-levels.mjs",
+    "build": "bun run --filter '@sunny-golf/game' build",
+    "dev": "bun run --filter '@sunny-golf/game' dev",
+    "typecheck": "tsc -p packages/core && tsc -p packages/levels && tsc -p apps/game",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "check": "bun run typecheck && bun run lint",
+    "check:levels": "bun run --filter '@sunny-golf/levels' check",
     "test": "bun test",
-    "test:smoke": "bun run tests/smoke.mjs",
-    "test:parity": "bun run tests/parity.mjs",
-    "ci": "bun run build && bun run check:levels && bun test && bun run test:smoke"
-  },
-  "dependencies": {
-    "three": "0.160.0"
+    "test:smoke": "bun run --filter '@sunny-golf/game' test:smoke",
+    "test:parity": "bun run --filter '@sunny-golf/game' test:parity",
+    "ci": "bun run check && bun run build && bun run check:levels && bun test && bun run test:smoke && bun run test:parity",
+    "changeset": "changeset",
+    "version": "changeset version"
   },
   "devDependencies": {
-    "playwright": "^1.49.0"
+    "@biomejs/biome": "2.6.10",
+    "@changesets/cli": "3.1.0",
+    "@types/bun": "1.4.5",
+    "playwright": "1.65.2",
+    "typescript": "7.0.2"
   }
 }
