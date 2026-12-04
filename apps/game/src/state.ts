@@ -9,23 +9,34 @@
  *          （落水 / 出界会进入 penalty，再回到 aiming）
  * ========================================================= */
 
-export const GameState = (() => {
-  const S = {
-    BOOT: "boot",
-    MENU: "menu",
-    AIMING: "aiming",
-    CHARGING: "charging",
-    BALL_FLYING: "ballFlying",
-    BALL_ROLLING: "ballRolling",
-    PENALTY: "penalty",
-    HOLED: "holed",
-    HOLE_SUMMARY: "holeSummary",
-    NEXT_HOLE: "nextHole",
-    GAME_OVER: "gameOver",
-  };
+/** 全部状态名 */
+const S = {
+  BOOT: "boot",
+  MENU: "menu",
+  AIMING: "aiming",
+  CHARGING: "charging",
+  BALL_FLYING: "ballFlying",
+  BALL_ROLLING: "ballRolling",
+  PENALTY: "penalty",
+  HOLED: "holed",
+  HOLE_SUMMARY: "holeSummary",
+  NEXT_HOLE: "nextHole",
+  GAME_OVER: "gameOver",
+} as const;
 
+/** 状态名的联合类型 */
+export type GameStateName = (typeof S)[keyof typeof S];
+
+/** 状态变化回调：(next, prev, payload) => void */
+export type GameStateListener = (
+  next: GameStateName,
+  prev: GameStateName,
+  payload: Record<string, unknown>,
+) => void;
+
+export const GameState = (() => {
   /** 允许的状态迁移表 */
-  const TRANSITIONS = {
+  const TRANSITIONS: Record<GameStateName, GameStateName[]> = {
     boot: ["menu"],
     menu: ["aiming"],
     aiming: ["charging"],
@@ -39,15 +50,15 @@ export const GameState = (() => {
     gameOver: ["aiming"],
   };
 
-  let current = S.BOOT;
-  const listeners = [];
+  let current: GameStateName = S.BOOT;
+  const listeners: GameStateListener[] = [];
 
-  function can(next) {
+  function can(next: GameStateName): boolean {
     return (TRANSITIONS[current] || []).indexOf(next) !== -1;
   }
 
   /** 迁移到下一状态；非法迁移返回 false */
-  function go(next, payload) {
+  function go(next: GameStateName, payload?: Record<string, unknown>): boolean {
     if (next === current) return false;
     if (!can(next)) {
       console.warn("[GameState] 非法状态迁移：" + current + " → " + next);
@@ -62,7 +73,7 @@ export const GameState = (() => {
   }
 
   /** 强制切换（仅用于"重新开始"这类需要跳出当前流程的操作） */
-  function force(next) {
+  function force(next: GameStateName): void {
     const prev = current;
     current = next;
     for (let i = 0; i < listeners.length; i++) {
@@ -73,21 +84,21 @@ export const GameState = (() => {
   return {
     S: S,
     TRANSITIONS: TRANSITIONS,
-    get current() {
+    get current(): GameStateName {
       return current;
     },
-    is(state) {
+    is(state: GameStateName): boolean {
       return current === state;
     },
-    isAny() {
-      for (let i = 0; i < arguments.length; i++) if (current === arguments[i]) return true;
+    isAny(...states: GameStateName[]): boolean {
+      for (const state of states) if (current === state) return true;
       return false;
     },
     can: can,
     go: go,
     force: force,
     /** 注册状态变化回调：(next, prev, payload) => void */
-    onChange(fn) {
+    onChange(fn: GameStateListener): void {
       listeners.push(fn);
     },
   };

@@ -1,22 +1,57 @@
-import { createModel } from "@sunny-golf/core";
+import { type CourseModel, createModel, createRng, type HoleDef, hash2 } from "@sunny-golf/core";
 import * as THREE from "three";
-import { Config } from "../config.js";
-import { Utils } from "../utils.js";
+import { Config } from "../config";
 
 const T = Config.TERRAIN;
-const shared = { ready: false };
+
+/**
+ * 客户端球场：在 core 的纯数据模型之上，追加 three.js 网格、旗面动画与资源释放。
+ * core 不认识 three.js，因此这些字段只在客户端存在。
+ */
+export interface GameCourse extends CourseModel {
+  /** 球场网格所在的组 */
+  group: THREE.Group;
+  /** 旗杆与旗面 */
+  flag: THREE.Group;
+  /** 显示 / 隐藏旗杆 */
+  setFlagVisible(visible: boolean): void;
+  /** 每帧更新：旗面飘动与水面波纹流动 */
+  update(dt: number, time: number): void;
+  /** 释放网格、材质与实例化网格 */
+  dispose(): void;
+}
+
+/** 一次建场用到的共享资源 */
+interface SharedAssets {
+  grassTex: THREE.Texture;
+  blobTex: THREE.Texture;
+  rippleTex: THREE.Texture;
+  terrainMat: THREE.Material;
+  waterMat: THREE.Material;
+  shadowMat: THREE.Material;
+}
+
+/** 建场时创建的、需要显式释放的资源 */
+interface Owned {
+  geo: THREE.BufferGeometry[];
+  mat: THREE.Material[];
+  inst: THREE.InstancedMesh[];
+}
+
+let shared: SharedAssets | null = null;
 
 /* ---------- 程序化贴图（Canvas 生成，不依赖外部图片） ---------- */
 
 /** 近白色的草地细节纹理：与顶点色相乘，给近景一点颗粒感 */
-function makeGrassTexture() {
+function makeGrassTexture(): THREE.Texture {
   const size = 128;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("无法创建 Canvas 2D 上下文");
   ctx.fillStyle = "#f3f3f3";
   ctx.fillRect(0, 0, size, size);
-  const rng = Utils.createRng(7);
+  const rng = createRng(7);
   ctx.lineWidth = 1;
   for (let i = 0; i < 1000; i++) {
     const x = rng() * size,
@@ -34,11 +69,12 @@ function makeGrassTexture() {
 }
 
 /** 柔和的圆形阴影（径向渐变） */
-function makeBlobTexture() {
+function makeBlobTexture(): THREE.Texture {
   const size = 64;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("无法创建 Canvas 2D 上下文");
   const g = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
   g.addColorStop(0, "rgba(255,255,255,1)");
   g.addColorStop(0.55, "rgba(255,255,255,0.55)");
@@ -51,15 +87,16 @@ function makeBlobTexture() {
 }
 
 /** 水面波纹：底色 + 明暗弧线，可平铺滚动 */
-function makeRippleTexture() {
+function makeRippleTexture(): THREE.Texture {
   const size = 256;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("无法创建 Canvas 2D 上下文");
   const base = new THREE.Color(Config.COLORS.water);
   ctx.fillStyle = "#" + base.getHexString();
   ctx.fillRect(0, 0, size, size);
-  const rng = Utils.createRng(21);
+  const rng = createRng(21);
   ctx.lineCap = "round";
   for (let i = 0; i < 70; i++) {
     const x = rng() * size,
@@ -81,28 +118,36 @@ function makeRippleTexture() {
   return tex;
 }
 
-function ensureShared() {
-  if (shared.ready) return;
-  shared.ready = true;
-  shared.grassTex = makeGrassTexture();
-  shared.blobTex = makeBlobTexture();
-  shared.rippleTex = makeRippleTexture();
-  shared.terrainMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: shared.grassTex });
-  shared.waterMat = new THREE.MeshPhongMaterial({
-    map: shared.rippleTex,
+/** 建立（或复用）共享资源 */
+function ensureShared(): SharedAssets {
+  if (shared) return shared;
+  const grassTex = makeGrassTexture();
+  const blobTex = makeBlobTexture();
+  const rippleTex = makeRippleTexture();
+  const terrainMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: grassTex });
+  const waterMat = new THREE.MeshPhongMaterial({
+    map: rippleTex,
     transparent: true,
     opacity: 0.88,
     shininess: 90,
     specular: 0xa8d8ff,
   });
-  shared.shadowMat = createShadowMaterial();
+  const shadowMat = makeShadowMaterial(blobTex);
+  shared = {
+    grassTex: grassTex,
+    blobTex: blobTex,
+    rippleTex: rippleTex,
+    terrainMat: terrainMat,
+    waterMat: waterMat,
+    shadowMat: shadowMat,
+  };
+  return shared;
 }
 
 /** 贴地的柔和阴影材质（树影、球影共用贴图） */
-export function createShadowMaterial() {
-  ensureShared();
+function makeShadowMaterial(blobTex: THREE.Texture): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
-    map: shared.blobTex,
+    map: blobTex,
     color: 0x0b3a22,
     transparent: true,
     opacity: 0.42,
@@ -113,12 +158,18 @@ export function createShadowMaterial() {
   });
 }
 
+/** 贴地的柔和阴影材质（树影、球影共用贴图） */
+export function createShadowMaterial(): THREE.MeshBasicMaterial {
+  return makeShadowMaterial(ensureShared().blobTex);
+}
+
 /* =========================================================
  * 网格构建
  * ========================================================= */
 
 /** 地形：规则网格 + 顶点色（球道 / 果岭带割草条纹，长草 / 出界区更深） */
-function buildTerrain(course, group, own) {
+function buildTerrain(course: GameCourse, group: THREE.Group, own: Owned): void {
+  const assets = ensureShared();
   const b = course.bounds,
     cell = T.cellSize,
     C = Config.COLORS,
@@ -130,20 +181,17 @@ function buildTerrain(course, group, own) {
   const colors = new Float32Array(count * 3);
   const uvs = new Float32Array(count * 2);
 
-  const palette = {};
-  [
-    "fairway",
-    "fairwayStripe",
-    "green",
-    "greenStripe",
-    "rough",
-    "semiRough",
-    "ob",
-    "sand",
-    "waterDeep",
-  ].forEach((key) => {
-    palette[key] = new THREE.Color(C[key]);
-  });
+  const palette = {
+    fairway: new THREE.Color(C.fairway),
+    fairwayStripe: new THREE.Color(C.fairwayStripe),
+    green: new THREE.Color(C.green),
+    greenStripe: new THREE.Color(C.greenStripe),
+    rough: new THREE.Color(C.rough),
+    semiRough: new THREE.Color(C.semiRough),
+    ob: new THREE.Color(C.ob),
+    sand: new THREE.Color(C.sand),
+    waterDeep: new THREE.Color(C.waterDeep),
+  };
 
   let p = 0,
     c = 0,
@@ -158,7 +206,7 @@ function buildTerrain(course, group, own) {
       p += 3;
 
       const surf = course.surfaceAt(x, z);
-      let base;
+      let base: THREE.Color;
       if (surf === "green") {
         base = Math.floor((x + z) / 2.4) & 1 ? palette.green : palette.greenStripe;
       } else if (surf === "fairway") {
@@ -172,7 +220,7 @@ function buildTerrain(course, group, own) {
       } else {
         base = course.distToPath(x, z) < def.fairwayWidth + 5 ? palette.semiRough : palette.rough;
       }
-      const k = 0.955 + Utils.hash2(x, z) * 0.09; // 细微明暗变化
+      const k = 0.955 + hash2(x, z) * 0.09; // 细微明暗变化
       colors[c] = base.r * k;
       colors[c + 1] = base.g * k;
       colors[c + 2] = base.b * k;
@@ -209,7 +257,7 @@ function buildTerrain(course, group, own) {
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
   geo.computeVertexNormals();
 
-  const mesh = new THREE.Mesh(geo, shared.terrainMat);
+  const mesh = new THREE.Mesh(geo, assets.terrainMat);
   mesh.name = "terrain";
   mesh.matrixAutoUpdate = false;
   group.add(mesh);
@@ -217,7 +265,8 @@ function buildTerrain(course, group, own) {
 }
 
 /** 水面：半透明圆盘，岸线由地形与水面的交线自然形成 */
-function buildWater(course, group, own) {
+function buildWater(course: GameCourse, group: THREE.Group, own: Owned): void {
+  const assets = ensureShared();
   const waters = course.def.waters || [];
   for (let i = 0; i < waters.length; i++) {
     const w = waters[i];
@@ -228,7 +277,7 @@ function buildWater(course, group, own) {
     for (let k = 0; k < uv.count; k++) {
       uv.setXY(k, (pos.getX(k) + w.x) / 9, (pos.getZ(k) + w.z) / 9); // 按世界尺寸平铺波纹
     }
-    const mesh = new THREE.Mesh(geo, shared.waterMat);
+    const mesh = new THREE.Mesh(geo, assets.waterMat);
     mesh.position.set(w.x, course.waterLevel, w.z);
     mesh.renderOrder = 1;
     group.add(mesh);
@@ -237,7 +286,7 @@ function buildWater(course, group, own) {
 }
 
 /** 发球台：浅色草垫 + 两个发球标记 */
-function buildTee(course, group, own) {
+function buildTee(course: GameCourse, group: THREE.Group, own: Owned): void {
   const t = course.tee;
   const padGeo = new THREE.BoxGeometry(3.6, 0.1, 3.6);
   const padMat = new THREE.MeshLambertMaterial({ color: Config.COLORS.tee });
@@ -258,7 +307,8 @@ function buildTee(course, group, own) {
 }
 
 /** 洞杯（深色圆片 + 白色洞口环）与旗杆（带飘动动画的旗面） */
-function buildCupAndFlag(course, group, own) {
+function buildCupAndFlag(course: GameCourse, group: THREE.Group, own: Owned): void {
+  const assets = ensureShared();
   const h = course.hole;
   const R = Config.PHYSICS.holeRadius;
 
@@ -307,12 +357,12 @@ function buildCupAndFlag(course, group, own) {
   flag.position.set(h.x, h.y, h.z);
   group.add(flag);
 
-  const clothBase = clothGeo.attributes.position.array.slice();
+  const clothBase = Float32Array.from(clothGeo.attributes.position.array);
   course.flag = flag;
-  course.setFlagVisible = (visible) => {
+  course.setFlagVisible = (visible: boolean): void => {
     flag.visible = visible;
   };
-  course.update = (dt, time) => {
+  course.update = (_dt: number, time: number): void => {
     const pos = clothGeo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const x = clothBase[i * 3];
@@ -326,7 +376,7 @@ function buildCupAndFlag(course, group, own) {
     pos.needsUpdate = true;
     clothGeo.computeVertexNormals();
     // 水面波纹缓慢流动
-    shared.rippleTex.offset.set(time * 0.012, time * 0.02);
+    assets.rippleTex.offset.set(time * 0.012, time * 0.02);
   };
 
   own.geo.push(cupGeo, rimGeo, poleGeo, knobGeo, clothGeo);
@@ -334,7 +384,7 @@ function buildCupAndFlag(course, group, own) {
 }
 
 /** 树木：全部用 InstancedMesh，每种树只占 1 次绘制调用 */
-function buildTrees(course, group, own) {
+function buildTrees(course: GameCourse, group: THREE.Group, own: Owned): void {
   const trees = course.trees;
   if (!trees.length) return;
   const C = Config.COLORS;
@@ -428,12 +478,13 @@ function buildTrees(course, group, own) {
 }
 
 /** 树影：沿背光方向拉长的柔和圆片，贴合地形坡度 */
-function buildTreeShadows(course, group, own) {
+function buildTreeShadows(course: GameCourse, group: THREE.Group, own: Owned): void {
+  const assets = ensureShared();
   const trees = course.trees;
   if (!trees.length) return;
   const geo = new THREE.CircleGeometry(1, 18);
   geo.rotateX(-Math.PI / 2);
-  const mesh = new THREE.InstancedMesh(geo, shared.shadowMat, trees.length);
+  const mesh = new THREE.InstancedMesh(geo, assets.shadowMat, trees.length);
   const dummy = new THREE.Object3D();
   const up = new THREE.Vector3(0, 1, 0);
   const normal = new THREE.Vector3();
@@ -470,12 +521,12 @@ function buildTreeShadows(course, group, own) {
 }
 
 /** 出界桩：沿可打区域边界排列的白色小木桩 */
-function buildStakes(course, group, own) {
+function buildStakes(course: GameCourse, group: THREE.Group, own: Owned): void {
   const def = course.def,
     path = def.path;
   const off = def.roughWidth - 0.7;
   const step = 9;
-  const points = [];
+  const points: number[] = [];
 
   for (let i = 0; i < path.length - 1; i++) {
     const a = path[i],
@@ -524,12 +575,12 @@ function buildStakes(course, group, own) {
 /* =========================================================
  * 对外接口
  * ========================================================= */
-export function build(def, index) {
+export function build(def: HoleDef, index: number): GameCourse {
   ensureShared();
-  const course = createModel(def, index);
+  const course = createModel(def, index) as GameCourse;
   const group = new THREE.Group();
   group.name = "course-" + index;
-  const own = { geo: [], mat: [], inst: [] };
+  const own: Owned = { geo: [], mat: [], inst: [] };
 
   buildTerrain(course, group, own);
   buildWater(course, group, own);
@@ -540,7 +591,7 @@ export function build(def, index) {
   buildStakes(course, group, own);
 
   course.group = group;
-  course.dispose = () => {
+  course.dispose = (): void => {
     for (let i = 0; i < own.geo.length; i++) own.geo[i].dispose();
     for (let i = 0; i < own.mat.length; i++) own.mat[i].dispose();
     for (let i = 0; i < own.inst.length; i++) own.inst[i].dispose();
