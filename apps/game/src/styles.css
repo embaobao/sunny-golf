@@ -41,6 +41,9 @@
     height: 100dvh;
     font-family: var(--font-sans);
     color: var(--color-ink);
+    /* Tailwind 的 preflight 把 html 的行高设成 1.5，1.0 用的是浏览器默认的 normal；
+     * 这里改回 normal，组件里的 leading-* 才和 1.0 的行高一致。 */
+    line-height: normal;
   }
 
   [hidden] {

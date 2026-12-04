@@ -51,7 +51,7 @@ export function createHoleCard(store: UIStore, hot: Hot): HTMLElement {
     "div",
     {
       class:
-        "glass min-w-[150px] rounded-md px-[14px] pt-2.5 pb-[9px] short-landscape:px-3 short-landscape:pt-[7px] short-landscape:pb-1.5",
+        "glass min-w-[150px] rounded-lg px-[14px] pt-2.5 pb-[9px] short-landscape:px-3 short-landscape:pt-[7px] short-landscape:pb-1.5",
       dataset: { slot: "hole-card" },
     },
     h(

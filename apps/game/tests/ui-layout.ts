@@ -1,0 +1,243 @@
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { chromium, type Page } from "playwright";
+
+interface SunnyGolf {
+  Game: { _debug: { course: unknown }; getSnapshot(): { state: string } };
+  UIManager: {
+    setScreen(name: string, open: boolean): void;
+    showHolePanel(d: unknown): void;
+    showSummary(d: unknown): void;
+    hideToast(): void;
+  };
+}
+
+const root = join(import.meta.dir, "..");
+const url = pathToFileURL(join(root, "dist", "index.html")).href;
+const shotDir = join(import.meta.dir, "screenshots");
+
+const VIEWPORTS = [
+  { name: "desktop-1280x720", width: 1280, height: 720, touch: false },
+  { name: "desktop-1920x1080", width: 1920, height: 1080, touch: false },
+  { name: "phone-landscape-844x390", width: 844, height: 390, touch: true },
+  { name: "phone-portrait-390x844", width: 390, height: 844, touch: true },
+] as const;
+
+const HOLE_PANEL = {
+  index: 2,
+  name: "松风拐角",
+  par: 4,
+  strokes: 3,
+  title: "小鸟球",
+  total: 5,
+  isLast: false,
+};
+const SUMMARY = {
+  rows: [
+    { name: "晨露湾", par: 3, strokes: 2, diff: -1, tag: "小鸟" },
+    { name: "松风拐角", par: 4, strokes: 4, diff: 0, tag: "标准杆" },
+    { name: "镜湖长廊", par: 5, strokes: 7, diff: 2, tag: "+2" },
+  ],
+  total: 13,
+  parTotal: 12,
+  diff: 1,
+  bestText: "刷新个人最佳！",
+};
+
+const problems: string[] = [];
+
+/** 在页面里执行的结构检查：元素在视口内、互不重叠、触控目标不小于 44px、面板不用滚动。返回问题列表。 */
+function audit(page: Page, viewport: string, state: string): Promise<string[]> {
+  return page.evaluate(
+    ({ viewport, state }) => {
+      const found: string[] = [];
+      const tag = `${viewport}/${state}`;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const rectOf = (el: Element): DOMRect => el.getBoundingClientRect();
+
+      const inViewport = (el: Element | null | undefined, name: string): DOMRect | null => {
+        if (!el) {
+          found.push(`${tag}: 找不到 ${name}`);
+          return null;
+        }
+        const r = rectOf(el);
+        if (r.left < -0.5 || r.top < -0.5 || r.right > vw + 0.5 || r.bottom > vh + 0.5) {
+          found.push(
+            `${tag}: ${name} 超出视口 [${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.right)},${Math.round(r.bottom)}] / ${vw}x${vh}`,
+          );
+        }
+        return r;
+      };
+
+      const noOverlap = (a: DOMRect | null, b: DOMRect | null, name: string): void => {
+        if (!a || !b) return;
+        const x = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (x > 1 && y > 1) found.push(`${tag}: ${name} 重叠 ${Math.round(x)}x${Math.round(y)}`);
+      };
+
+      const touchTarget = (el: Element | null | undefined, name: string, min = 44): void => {
+        if (!el) {
+          found.push(`${tag}: 找不到 ${name}`);
+          return;
+        }
+        const r = rectOf(el);
+        if (r.width < min - 0.5 || r.height < min - 0.5) {
+          found.push(`${tag}: ${name} 触控目标过小 ${Math.round(r.width)}x${Math.round(r.height)}`);
+        }
+      };
+
+      const q = (sel: string): Element | null => document.querySelector(sel);
+      const qa = (sel: string): Element[] => Array.from(document.querySelectorAll(sel));
+
+      if (document.documentElement.scrollWidth > vw + 0.5) found.push(`${tag}: 页面出现横向滚动`);
+
+      const openScreen = q('[data-slot="screen"][data-open="true"]');
+      const panel = openScreen?.querySelector('[data-slot="panel"]') ?? null;
+
+      if (state === "start") {
+        const title = openScreen?.querySelector("h1") ?? null;
+        const card = openScreen?.querySelector('[data-slot="glass-card"]') ?? null;
+        const button = openScreen?.querySelector('[data-slot="button"]') ?? null;
+        const titleRect = inViewport(title, "标题");
+        const cardRect = inViewport(card, "说明卡");
+        inViewport(button, "开始按钮");
+        noOverlap(titleRect, cardRect, "标题与说明卡");
+        touchTarget(button, "开始按钮");
+        if (q('[data-slot="hud"]')?.getAttribute("data-on") !== "false")
+          found.push(`${tag}: 开始界面时 HUD 应隐藏`);
+      }
+
+      if (state === "hud") {
+        const holeCard = inViewport(q('[data-slot="hole-card"]'), "信息卡");
+        const actions = inViewport(q('[data-slot="hud-actions"]'), "操作按钮组");
+        const hint = inViewport(q('[data-slot="hint"]'), "提示");
+        const power = inViewport(q('[data-slot="power-card"]'), "力度条");
+        const clubs = inViewport(q('[data-slot="club-bar"]'), "球杆栏");
+        noOverlap(holeCard, actions, "信息卡与操作按钮");
+        noOverlap(holeCard, clubs, "信息卡与球杆栏");
+        noOverlap(hint, power, "提示与力度条");
+        noOverlap(hint, clubs, "提示与球杆栏");
+        noOverlap(power, clubs, "力度条与球杆栏");
+        qa('[data-slot="icon-button"]').forEach((el, i) => {
+          inViewport(el, `图标按钮 ${i}`);
+          touchTarget(el, `图标按钮 ${i}`);
+        });
+        qa('[data-slot="club-button"]').forEach((el, i) => {
+          inViewport(el, `球杆按钮 ${i}`);
+          touchTarget(el, `球杆按钮 ${i}`);
+        });
+      }
+
+      if (state === "pause" || state === "hole" || state === "summary") {
+        const panelRect = inViewport(panel, "面板");
+        const buttons = panel ? Array.from(panel.querySelectorAll('[data-slot="button"]')) : [];
+        if (buttons.length === 0) found.push(`${tag}: 面板里没有按钮`);
+        buttons.forEach((el, i) => {
+          inViewport(el, `面板按钮 ${i}`);
+          touchTarget(el, `面板按钮 ${i}`);
+        });
+        if (panel && panel.scrollHeight > panel.clientHeight + 1) {
+          found.push(
+            `${tag}: 面板需要滚动才能看全（${panel.scrollHeight} > ${panel.clientHeight}）`,
+          );
+        }
+        if (panelRect && panelRect.height > vh + 0.5) found.push(`${tag}: 面板高度超过视口`);
+      }
+
+      if (state === "help") {
+        const panelRect = inViewport(panel, "面板");
+        const button = panel?.querySelector('[data-slot="button"]') ?? null;
+        if (panel && button) {
+          const r = rectOf(button);
+          const scrollable = panel.scrollHeight > panel.clientHeight + 1;
+          if (r.bottom > vh + 0.5 && !scrollable)
+            found.push(`${tag}: 「知道了」按钮在视口外且面板不可滚动`);
+        } else {
+          found.push(`${tag}: 找不到「知道了」按钮`);
+        }
+        if (panelRect && panelRect.height > vh + 0.5) found.push(`${tag}: 面板高度超过视口`);
+      }
+
+      return found;
+    },
+    { viewport, state },
+  );
+}
+
+await mkdir(shotDir, { recursive: true });
+const browser = await chromium.launch();
+
+for (const vp of VIEWPORTS) {
+  const page = await browser.newPage({
+    viewport: { width: vp.width, height: vp.height },
+    hasTouch: vp.touch,
+    deviceScaleFactor: 1,
+  });
+  page.on("pageerror", (e) => problems.push(`${vp.name}: pageerror: ${e.message}`));
+  await page.goto(url);
+  await page.waitForFunction(
+    () => {
+      const G = (window as unknown as { SunnyGolf?: SunnyGolf }).SunnyGolf;
+      return !!(G && G.Game._debug.course && G.Game.getSnapshot().state === "menu");
+    },
+    null,
+    { timeout: 30000 },
+  );
+
+  const check = async (state: string, wait = 700): Promise<void> => {
+    await page.waitForTimeout(wait);
+    await page.screenshot({ path: join(shotDir, `${vp.name}-${state}.png`) });
+    problems.push(...(await audit(page, vp.name, state)));
+  };
+
+  await check("start", 900); // 等启动画面 0.5 秒淡出
+
+  await page.getByRole("button", { name: "开始挥杆" }).click();
+  await page.waitForFunction(
+    () =>
+      (window as unknown as { SunnyGolf: SunnyGolf }).SunnyGolf.Game.getSnapshot().state ===
+      "aiming",
+    null,
+    { timeout: 15000 },
+  );
+  await page.evaluate(() =>
+    (window as unknown as { SunnyGolf: SunnyGolf }).SunnyGolf.UIManager.hideToast(),
+  );
+  await check("hud");
+
+  await page.getByRole("button", { name: "暂停" }).click();
+  await check("pause");
+
+  await page.getByRole("button", { name: "玩法说明" }).click();
+  await check("help");
+  await page.getByRole("button", { name: "知道了" }).click();
+  await page.getByRole("button", { name: "继续比赛" }).click();
+  await page.waitForTimeout(400);
+
+  await page.evaluate(
+    (d) => (window as unknown as { SunnyGolf: SunnyGolf }).SunnyGolf.UIManager.showHolePanel(d),
+    HOLE_PANEL,
+  );
+  await check("hole");
+  await page.evaluate(() =>
+    (window as unknown as { SunnyGolf: SunnyGolf }).SunnyGolf.UIManager.setScreen("hole", false),
+  );
+
+  await page.evaluate(
+    (d) => (window as unknown as { SunnyGolf: SunnyGolf }).SunnyGolf.UIManager.showSummary(d),
+    SUMMARY,
+  );
+  await check("summary");
+
+  await page.close();
+}
+
+await browser.close();
+if (problems.length) {
+  console.error(problems.join("\n"));
+  process.exit(1);
+}
+console.log(`ui layout ok（${VIEWPORTS.length} 种视口 × 6 个界面，截图在 tests/screenshots/）`);

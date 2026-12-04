@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test:smoke": "bun run tests/smoke.ts",
+    "test:ui": "bun run tests/ui-layout.ts",
     "test:parity": "bun run tests/parity.ts"
   },
   "dependencies": {

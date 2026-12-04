@@ -18,8 +18,9 @@
     "check:levels": "bun run --filter '@sunny-golf/levels' check",
     "test": "bun test",
     "test:smoke": "bun run --filter '@sunny-golf/game' test:smoke",
+    "test:ui": "bun run --filter '@sunny-golf/game' test:ui",
     "test:parity": "bun run --filter '@sunny-golf/game' test:parity",
-    "ci": "bun run check && bun run build && bun run check:levels && bun test && bun run test:smoke && bun run test:parity",
+    "ci": "bun run check && bun run build && bun run check:levels && bun test && bun run test:smoke && bun run test:ui && bun run test:parity",
     "changeset": "changeset",
     "version": "changeset version"
   },

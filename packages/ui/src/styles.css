@@ -74,6 +74,25 @@
   box-shadow: var(--shadow-glass);
 }
 
+/* 渐变：显式写 srgb 插值，Tailwind 的 bg-linear-* 默认在 oklab 里插值，
+ * 同样的色标出来的中间色和 1.0 版本不一样。 */
+@utility gradient-accent {
+  background-image: linear-gradient(180deg, var(--color-accent-light) 0%, var(--color-accent) 100%);
+}
+
+@utility gradient-heat {
+  background-image: linear-gradient(
+    90deg,
+    var(--color-heat-1) 0%,
+    var(--color-heat-2) 48%,
+    var(--color-heat-3) 100%
+  );
+}
+
+@utility gradient-scrim {
+  background-image: linear-gradient(180deg, transparent 0%, var(--color-scrim-soft) 100%);
+}
+
 @keyframes bump {
   0% {
     transform: scale(1);

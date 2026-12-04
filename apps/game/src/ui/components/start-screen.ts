@@ -46,7 +46,7 @@ export function createStartScreen(store: UIStore): HTMLElement {
           "p",
           {
             class:
-              "mt-2.5 mb-5 text-[14px] font-extrabold tracking-[.12em] text-white text-shadow-soft landscape:mt-1.5 landscape:mb-0 landscape:whitespace-nowrap",
+              "mt-2.5 mb-5 text-[14px] font-extrabold tracking-[.12em] text-white text-shadow-soft short-landscape:mt-1.5 short-landscape:mb-0 landscape:whitespace-nowrap",
           },
           "三洞巡回 · 触控挥杆 · 真实弹道",
         ),

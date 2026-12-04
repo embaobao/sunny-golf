@@ -26,7 +26,7 @@ export function createScreen({ tone = "dim", titleId }: ScreenOptions): ScreenHa
   const el = h("section", {
     class: cn(
       "group/screen pad-screen fixed inset-0 z-30 grid place-items-center transition-[opacity,visibility] duration-300",
-      tone === "dim" ? "bg-scrim" : "bg-linear-to-b from-transparent to-scrim-soft",
+      tone === "dim" ? "bg-scrim" : "gradient-scrim",
       "pointer-events-none invisible opacity-0",
     ),
     dataset: { slot: "screen", open: "false" },

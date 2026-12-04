@@ -11,17 +11,17 @@ export interface ButtonStyle {
 }
 
 const base =
-  "inline-flex cursor-pointer items-center justify-center gap-2 border font-black tracking-[.08em] " +
+  "inline-flex cursor-pointer items-center justify-center gap-2 font-black tracking-[.08em] " +
   "touch-manipulation select-none outline-none transition-[transform,box-shadow,background-color,filter] duration-100 " +
   "focus-visible:ring-3 focus-visible:ring-white/80 disabled:pointer-events-none disabled:opacity-45";
 
 const variants: Record<ButtonVariant, string> = {
   primary:
-    "border-transparent bg-linear-to-b from-accent-light to-accent text-white shadow-cta " +
+    "gradient-accent border-0 text-white shadow-cta " +
     "text-shadow-cta hover:brightness-105 active:translate-y-1 active:shadow-cta-down",
   ghost:
-    "border-glass-line bg-white/42 text-ink hover:bg-white/55 active:scale-[.98] active:bg-white/62",
-  ink: "border-transparent bg-ink text-cream shadow-ink hover:brightness-110 active:scale-[.97]",
+    "border border-glass-line bg-white/42 text-ink hover:bg-white/55 active:scale-[.98] active:bg-white/62",
+  ink: "border-0 bg-ink text-cream shadow-ink hover:brightness-110 active:scale-[.97]",
 };
 
 const sizes: Record<ButtonSize, string> = {

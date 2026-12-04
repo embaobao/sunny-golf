@@ -30,7 +30,7 @@ export function createIconButton({
     {
       type: "button",
       class: cn(
-        "glass pointer-events-auto flex size-12 shrink-0 cursor-pointer flex-col items-center justify-center gap-px rounded-lg p-0",
+        "glass pointer-events-auto flex size-12 shrink-0 cursor-pointer flex-col items-center justify-center gap-px rounded-[15px] p-0",
         "transition-[transform,background-color] duration-150 outline-none hover:bg-glass-strong active:scale-90 active:bg-glass-strong",
         "focus-visible:ring-3 focus-visible:ring-white/80 disabled:pointer-events-none disabled:opacity-45 short-landscape:size-11",
         className,

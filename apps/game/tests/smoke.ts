@@ -2,19 +2,26 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 
+// window.SunnyGolf 的类型由 src/main.ts 的 declare global（SunnyGolfGlobal）提供，这里不要重复声明，
+// 否则 TypeScript 会报「Subsequent property declarations must have the same type」。
+
 const file = pathToFileURL(join(import.meta.dir, "..", "dist", "index.html")).href;
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 640, height: 768 }, hasTouch: true });
 const problems: string[] = [];
 // Chromium 的 GPU 进程会把驱动层性能提示转发到页面控制台（如 "GL Driver Message ... GPU stall"），
 // 旧版本同样会出现，且与页面代码无关，这里只保留应用自身抛出的错误与告警。
-const isBrowserNoise = (text: string): boolean => /GL Driver Message|\[\.WebGL-/.test(text);
+const isBrowserNoise = (text: string) => /GL Driver Message|\[\.WebGL-/.test(text);
 page.on("console", (m) => {
   if (m.type() !== "error" && m.type() !== "warning") return;
   if (isBrowserNoise(m.text())) return;
   problems.push(m.type() + ": " + m.text());
 });
 page.on("pageerror", (e) => problems.push("pageerror: " + e.message));
+
+function expect(condition: boolean, message: string): void {
+  if (!condition) problems.push("断言失败: " + message);
+}
 
 await page.goto(file);
 await page.waitForFunction(
@@ -26,18 +33,66 @@ await page.waitForFunction(
   { timeout: 30000 },
 );
 
+/* ---------- 开始界面 ---------- */
+const start = await page.evaluate(() => {
+  const open = document.querySelector('[data-slot="screen"][data-open="true"]');
+  return {
+    title: open?.querySelector("h1")?.textContent ?? null,
+    steps: open?.querySelectorAll("ol li").length ?? 0,
+    button: open?.querySelector('[data-slot="button"]')?.textContent ?? null,
+    hudOn: document.querySelector('[data-slot="hud"]')?.getAttribute("data-on") ?? null,
+  };
+});
+expect(start.title === "晴空高尔夫", "开始界面标题 " + JSON.stringify(start));
+expect(start.steps === 3, "玩法步骤应为 3 条");
+expect(start.button === "开始挥杆", "开始按钮文案");
+expect(start.hudOn === "false", "开始界面时 HUD 应隐藏");
+
 await page.getByRole("button", { name: "开始挥杆" }).click();
 await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "aiming", null, {
   timeout: 15000,
 });
 
-// 用合成触摸事件完成一次下拉蓄力并击球
+/* ---------- HUD ---------- */
+const hud = await page.evaluate(() => {
+  const q = (sel: string) => document.querySelector(sel);
+  const checked = document.querySelectorAll('[data-slot="club-button"][aria-checked="true"]');
+  return {
+    hudOn: q('[data-slot="hud"]')?.getAttribute("data-on") ?? null,
+    hole: q('[data-slot="hole-card"] span')?.textContent ?? null,
+    clubs: document.querySelectorAll('[data-slot="club-button"]').length,
+    checked: checked.length,
+    toast: q('[data-slot="toast"]')?.textContent ?? null,
+    toastOn: q('[data-slot="toast"]')?.getAttribute("data-on") ?? null,
+    hintOn: q('[data-slot="hint"]')?.getAttribute("data-on") ?? null,
+  };
+});
+expect(hud.hudOn === "true", "开局后 HUD 应显示");
+expect(hud.hole === "第 1 洞", "洞号应为「第 1 洞」，实际 " + hud.hole);
+expect(hud.clubs === 3, "球杆按钮应为 3 个");
+expect(hud.checked === 1, "应只有一个选中的球杆");
+expect(hud.toastOn === "true" && (hud.toast ?? "").includes("第 1 洞"), "开局提示 " + hud.toast);
+expect(hud.hintOn === "true", "操作提示应显示");
+
+await page.getByRole("radio", { name: /推杆/ }).click();
+expect(
+  (await page.evaluate(() => window.SunnyGolf.Game.getSnapshot().club)) === "putter",
+  "点推杆后应切到推杆",
+);
+await page.getByRole("radio", { name: /木杆/ }).click();
+expect(
+  (await page.evaluate(() => window.SunnyGolf.Game.getSnapshot().club)) === "driver",
+  "点木杆后应切回木杆",
+);
+
+/* ---------- 击球：合成触摸事件完成一次下拉蓄力 ---------- */
 const shot = await page.evaluate(async () => {
   const G = window.SunnyGolf;
-  const canvas = document.getElementById("scene") as HTMLCanvasElement;
+  const canvas = document.getElementById("scene");
+  if (!canvas) throw new Error("缺少 #scene");
   const mk = (x: number, y: number) =>
     new Touch({ identifier: 1, target: canvas, clientX: x, clientY: y });
-  const fire = (type: string, pts: number[][]) =>
+  const fire = (type: string, pts: Array<[number, number]>) =>
     canvas.dispatchEvent(
       new TouchEvent(type, {
         cancelable: true,
@@ -47,25 +102,120 @@ const shot = await page.evaluate(async () => {
         changedTouches: pts.map((p) => mk(p[0], p[1])),
       }),
     );
-  const sx = innerWidth / 2,
-    sy = innerHeight * 0.5;
+  const sx = innerWidth / 2;
+  const sy = innerHeight * 0.5;
   const L = G.InputController.maxPullPx() * 0.7;
   fire("touchstart", [[sx, sy]]);
   fire("touchmove", [[sx, sy + L]]);
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  const power = G.Game.getSnapshot().power;
+  const fill = document.querySelector<HTMLElement>('[data-slot="progress"] > div');
+  const value = document.querySelector('[data-slot="power-card"] span:last-child');
+  const during = {
+    power: G.Game.getSnapshot().power,
+    fillTransform: fill?.style.transform ?? "",
+    valueText: value?.textContent ?? "",
+    aimOn: document.querySelector('[data-slot="aim-overlay"]')?.getAttribute("data-on") ?? null,
+  };
   fire("touchend", [[sx, sy + L]]);
-  return { power, state: G.Game.getSnapshot().state };
+  const clubButton = document.querySelector<HTMLButtonElement>('[data-slot="club-button"]');
+  return {
+    ...during,
+    state: G.Game.getSnapshot().state,
+    clubLocked: clubButton?.disabled ?? false,
+  };
 });
-if (!(shot.power > 0.6 && shot.state !== "aiming")) {
-  throw new Error("击球未生效: " + JSON.stringify(shot));
-}
+expect(shot.power > 0.6 && shot.state !== "aiming", "击球未生效 " + JSON.stringify(shot));
+const fillScale = Number((shot.fillTransform.match(/scaleX\(([\d.]+)\)/) ?? [])[1]);
+expect(Math.abs(fillScale - 0.7) < 0.005, "力度条应跟随拖动 " + shot.fillTransform);
+expect(shot.valueText === "70%", "力度数值应为 70%，实际 " + shot.valueText);
+expect(shot.aimOn === "true", "蓄力时应显示橡皮筋");
+expect(shot.clubLocked, "球运动时球杆应锁定");
 
 await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "aiming", null, {
   timeout: 60000,
 });
-const snap = await page.evaluate(() => window.SunnyGolf.Game.getSnapshot());
-if (snap.strokes !== 1) throw new Error("杆数应为 1，实际 " + snap.strokes);
+const after = await page.evaluate(() => ({
+  strokes: window.SunnyGolf.Game.getSnapshot().strokes,
+  hudStrokes: document.querySelector('[data-stat="strokes"]')?.textContent ?? null,
+  distance: document.querySelector('[data-stat="distance"]')?.textContent ?? null,
+  aimOn: document.querySelector('[data-slot="aim-overlay"]')?.getAttribute("data-on") ?? null,
+}));
+expect(after.strokes === 1, "杆数应为 1，实际 " + after.strokes);
+expect(after.hudStrokes === "1", "HUD 本洞杆数应为 1，实际 " + after.hudStrokes);
+expect(/^\d+ m$/.test(after.distance ?? ""), "HUD 距洞应显示「N m」，实际 " + after.distance);
+expect(after.aimOn === "false", "停球后橡皮筋应隐藏");
+
+/* ---------- 暂停与玩法说明 ---------- */
+const openTitles = () =>
+  page.evaluate(() =>
+    Array.from(document.querySelectorAll('[data-slot="screen"][data-open="true"] h2')).map(
+      (n) => n.textContent,
+    ),
+  );
+await page.getByRole("button", { name: "暂停" }).click();
+await page.waitForSelector('[data-slot="screen"][data-open="true"] [data-slot="panel"]');
+expect((await openTitles()).join(",") === "已暂停", "暂停面板应打开");
+await page.getByRole("button", { name: "玩法说明" }).click();
+expect((await openTitles()).join(",") === "已暂停,玩法说明", "玩法说明应叠在暂停面板上");
+await page.getByRole("button", { name: "知道了" }).click();
+expect((await openTitles()).join(",") === "已暂停", "关闭玩法说明后应只剩暂停面板");
+await page.getByRole("button", { name: "继续比赛" }).click();
+expect((await openTitles()).length === 0, "继续比赛后不应有打开的面板");
+
+/* ---------- 单洞成绩与总结算（直接调用 UIManager，避免依赖对局流程） ---------- */
+await page.evaluate(() =>
+  window.SunnyGolf.UIManager.showHolePanel({
+    index: 1,
+    name: "晨露湾",
+    par: 3,
+    strokes: 2,
+    title: "小鸟球",
+    total: 2,
+    isLast: false,
+  }),
+);
+const holePanel = await page.evaluate(() => {
+  const open = document.querySelector('[data-slot="screen"][data-open="true"]');
+  return {
+    title: open?.querySelector("h2")?.textContent ?? null,
+    kicker: open?.querySelector("p")?.textContent ?? null,
+    strokes: open?.querySelector('[data-stat="strokes"]')?.textContent ?? null,
+    button: open?.querySelector('[data-slot="button"]')?.textContent ?? null,
+  };
+});
+expect(holePanel.title === "小鸟球", "单洞面板标题 " + holePanel.title);
+expect((holePanel.kicker ?? "").includes("晨露湾"), "单洞面板应显示洞名 " + holePanel.kicker);
+expect(holePanel.strokes === "2", "单洞面板杆数 " + holePanel.strokes);
+expect(holePanel.button === "下一洞", "单洞面板按钮 " + holePanel.button);
+await page.evaluate(() => window.SunnyGolf.UIManager.setScreen("hole", false));
+
+await page.evaluate(() =>
+  window.SunnyGolf.UIManager.showSummary({
+    rows: [
+      { name: "晨露湾", par: 3, strokes: 2, diff: -1, tag: "小鸟" },
+      { name: "松风拐角", par: 4, strokes: 4, diff: 0, tag: "标准杆" },
+      { name: "镜湖长廊", par: 5, strokes: 7, diff: 2, tag: "+2" },
+    ],
+    total: 13,
+    parTotal: 12,
+    diff: 1,
+    bestText: "刷新个人最佳！",
+  }),
+);
+const summary = await page.evaluate(() => {
+  const open = document.querySelector('[data-slot="screen"][data-open="true"]');
+  const rows = Array.from(open?.querySelectorAll("tbody tr") ?? []);
+  return {
+    title: open?.querySelector("h2")?.textContent ?? null,
+    rows: rows.length,
+    total: rows[rows.length - 1]?.textContent ?? null,
+    best: open?.querySelectorAll("p")[2]?.textContent ?? null,
+  };
+});
+expect(summary.title === "总杆数 13", "总结算标题 " + summary.title);
+expect(summary.rows === 4, "总结算表格应为 3 洞 + 合计，实际 " + summary.rows);
+expect((summary.total ?? "").includes("合计"), "最后一行应为合计 " + summary.total);
+expect(summary.best === "刷新个人最佳！", "个人最佳文案 " + summary.best);
 
 await browser.close();
 if (problems.length) {

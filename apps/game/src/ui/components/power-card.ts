@@ -13,7 +13,7 @@ export function createPowerCard(hot: Hot): HTMLElement {
     "div",
     {
       class:
-        "glass flex w-full max-w-[440px] items-center gap-2.5 rounded-md px-[14px] py-[9px] landscape:[grid-area:power] landscape:w-[min(300px,34vw)] landscape:max-w-none",
+        "glass flex w-full max-w-[440px] items-center gap-2.5 rounded-lg px-[14px] py-[9px] landscape:[grid-area:power] landscape:w-[min(300px,34vw)] landscape:max-w-none",
       dataset: { slot: "power-card" },
     },
     h("span", { class: "text-[12px] font-extrabold text-ink-soft" }, "力度"),

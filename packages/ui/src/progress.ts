@@ -17,7 +17,7 @@ export interface ProgressHandle {
 }
 
 const tones: Record<ProgressTone, string> = {
-  heat: "bg-linear-to-r from-heat-1 via-heat-2 to-heat-3",
+  heat: "gradient-heat",
   accent: "bg-accent",
   ink: "bg-ink",
 };
