@@ -128,6 +128,16 @@ export const UIManager = (() => {
     hot.publish("wind", data);
   }
 
+  /** 档案里的金币总数（低频：只在结算时变） */
+  function setCoins(coins: number) {
+    store.setState({ coins });
+  }
+
+  /** 档案里的累计星数（低频：只在结算时变） */
+  function setTotalStars(stars: number) {
+    store.setState({ totalStars: stars });
+  }
+
   /* ---------- 面板 ---------- */
   function setScreen(name: ScreenName, open: boolean) {
     store.setState((s) => ({ screens: { ...s.screens, [name]: open } }));
@@ -165,6 +175,8 @@ export const UIManager = (() => {
     setShake,
     setPreviewWind,
     setWind,
+    setCoins,
+    setTotalStars,
     setScreen,
     showHolePanel,
     showSummary,

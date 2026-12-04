@@ -1,4 +1,5 @@
 import {
+  applyHoleResult,
   type BallMode,
   type Club,
   clamp,
@@ -7,10 +8,11 @@ import {
   lerp,
   type PhysicsEvent,
   type SurfaceKey,
+  totalStars,
   wrapAngle,
   yawTo,
 } from "@sunny-golf/core";
-import { HOLES } from "@sunny-golf/levels";
+import { HOLES, LEVEL_PACKS } from "@sunny-golf/levels";
 import * as THREE from "three";
 import { AimGuide } from "./aim";
 import { AudioManager } from "./audio";
@@ -25,6 +27,7 @@ import { hitStopDuration, slowmoTarget, traumaForHit } from "./feel-core";
 import { Haptics } from "./haptics";
 import { InputController } from "./input";
 import { Perf } from "./perf";
+import { getProfile, loadProfile, saveProfile } from "./profile";
 import { Quality } from "./quality";
 import { SceneManager } from "./scene";
 import { applySettings, type GameSettings, loadSettings, saveSettings } from "./settings";
@@ -48,6 +51,17 @@ interface ScoreRecord {
   strokes: number;
   holed: boolean;
 }
+
+/** 球洞在球场包里的位置：存档的键是 `${courseId}:${holeIndex}` */
+interface HoleMeta {
+  courseId: string;
+  holeIndex: number;
+}
+
+/** 每个球洞的球场 id 与洞序号，按巡回赛顺序展开 */
+const HOLE_META: readonly HoleMeta[] = LEVEL_PACKS.flatMap((pack) =>
+  pack.holes.map((_hole, index) => ({ courseId: pack.id, holeIndex: index })),
+);
 
 /** 蓄力手势的状态 */
 interface AimState {
@@ -106,6 +120,8 @@ export interface GameSnapshot {
   ball: { x: number; y: number; z: number; mode: BallMode };
   view: "follow" | "top";
   paused: boolean;
+  /** 档案里的金币总数 */
+  coins: number;
 }
 
 export const Game = (() => {
@@ -138,6 +154,10 @@ export const Game = (() => {
   const holeAnim: HoleAnim = { t: 0, fromX: 0, fromY: 0, fromZ: 0 }; // 进洞动画
   let holeAnimating = false;
   let bestTotal: number | null = null; // 个人最佳总杆数
+  let holePenalties = 0; // 本洞的罚杆次数
+  let holeWaters = 0; // 本洞的落水次数
+  let roundStars = 0; // 本轮的星级合计
+  let roundCoins = 0; // 本轮获得的金币
   let previewDirty = false;
   let frozen = false; // 调试用：冻结主循环，由 advance() 手动推进
   let hudTick = 0;
@@ -519,6 +539,10 @@ export const Game = (() => {
 
     GameState.onChange(onStateChange);
     loadBest();
+    // 档案：启动时读一次，金币与累计星数送到界面
+    const profile = loadProfile();
+    UIManager.setCoins(profile.coins);
+    UIManager.setTotalStars(totalStars(profile));
     const firstCourse = loadHole(0);
     cameraCtx = {
       state: GameState.current,
@@ -817,6 +841,8 @@ export const Game = (() => {
   function loadHole(index: number): GameCourse {
     holeIndex = index;
     strokes = 0;
+    holePenalties = 0;
+    holeWaters = 0;
     clearTimers();
     accumulator = 0;
     holeAnimating = false;
@@ -862,6 +888,7 @@ export const Game = (() => {
   function startGame(): void {
     AudioManager.unlock();
     scores = [];
+    resetRound();
     UIManager.setScreen("start", false);
     UIManager.setHudVisible(true);
     loadHole(0);
@@ -880,10 +907,19 @@ export const Game = (() => {
     UIManager.hideToast();
     UIManager.setHudVisible(true);
     scores = [];
+    resetRound();
     GameState.force(S.NEXT_HOLE); // 跳出当前流程
     loadHole(0); // loadHole 内部会清空定时器
     beginTurn();
     UIManager.toast("第 1 洞", course.def.name + " · 标准杆 " + course.def.par, "info", 2400);
+  }
+
+  /** 新的一轮：本轮的星级与金币重新计数，连击也从头开始（历史最长留在档案里） */
+  function resetRound(): void {
+    roundStars = 0;
+    roundCoins = 0;
+    getProfile().stats.streak = 0;
+    saveProfile();
   }
 
   /** 根据距离和地面推荐球杆 */
@@ -1199,6 +1235,8 @@ export const Game = (() => {
   function onPenalty(kind: "water" | "ob"): void {
     GameState.go(S.PENALTY);
     strokes += Config.RULES.penaltyStrokes;
+    holePenalties += 1;
+    if (kind === "water") holeWaters += 1;
     UIManager.setStrokes(strokes, totalStrokes());
 
     const water = kind === "water";
@@ -1278,7 +1316,7 @@ export const Game = (() => {
     }
   }
 
-  /** 本洞结束（进洞或达到杆数上限）：记录成绩并弹出单洞面板 */
+  /** 本洞结束（进洞或达到杆数上限）：记录成绩、结算奖励并弹出单洞面板 */
   function finishHole(holed: boolean): void {
     const def = course.def;
     scores[holeIndex] = { name: def.name, par: def.par, strokes: strokes, holed: holed };
@@ -1286,6 +1324,24 @@ export const Game = (() => {
     UIManager.setHint("", false);
     aim.power = 0; // 本洞结束，力度条归零，避免残留上一杆的力度
     UIManager.setPower(0);
+
+    // 奖励与存档：算账在 core 的纯规则里，这里只负责取档案、写回与刷新界面
+    const meta = HOLE_META[holeIndex];
+    const outcome = applyHoleResult(getProfile(), {
+      courseId: meta.courseId,
+      holeIndex: meta.holeIndex,
+      par: def.par,
+      strokes: strokes,
+      holed: holed,
+      penalties: holePenalties,
+      waters: holeWaters,
+    });
+    saveProfile();
+    roundStars += outcome.stars;
+    roundCoins += outcome.coins;
+    UIManager.setCoins(outcome.totalCoins);
+    UIManager.setTotalStars(outcome.totalStars);
+
     GameState.go(S.HOLE_SUMMARY);
     UIManager.showHolePanel({
       index: holeIndex + 1,
@@ -1295,6 +1351,10 @@ export const Game = (() => {
       title: scoreTitle(strokes, def.par, holed),
       total: totalStrokes(),
       isLast: holeIndex === HOLES.length - 1,
+      stars: outcome.stars,
+      coins: outcome.reward,
+      newRecord: outcome.newRecord,
+      streak: outcome.streak,
     });
   }
 
@@ -1357,6 +1417,9 @@ export const Game = (() => {
       parTotal: parTotal,
       diff: diff,
       bestText: bestText,
+      stars: roundStars,
+      coins: roundCoins,
+      streak: getProfile().stats.streak,
     });
     AudioManager.play("fanfare");
   }
@@ -1416,6 +1479,9 @@ export const Game = (() => {
   function puttToHole(): void {
     const h = course.hole;
     const b = BallPhysics.ball;
+    // 这一推算一杆：调试用的推杆进洞也要计入杆数
+    strokes++;
+    UIManager.setStrokes(strokes, totalStrokes());
     let px = h.x;
     let pz = h.z;
     for (let i = 0; i < 8; i++) {
@@ -1465,6 +1531,7 @@ export const Game = (() => {
       ball: { x: b.x, y: b.y, z: b.z, mode: b.mode },
       view: CameraController.mode,
       paused: paused,
+      coins: getProfile().coins,
     };
   }
 

@@ -39,6 +39,10 @@ export interface UIState {
   previewWind: boolean;
   /** 设备是否支持振动（与玩家的设置无关） */
   vibrationSupported: boolean;
+  /** 档案里的金币总数 */
+  coins: number;
+  /** 档案里的累计星数 */
+  totalStars: number;
   screens: Record<ScreenName, boolean>;
   holePanel: HolePanelData | null;
   summary: SummaryData | null;
@@ -69,6 +73,8 @@ export function createUIStore(): UIStore {
     shake: true,
     previewWind: true,
     vibrationSupported: Haptics.supported,
+    coins: 0,
+    totalStars: 0,
     screens: { start: false, pause: false, help: false, hole: false, summary: false },
     holePanel: null,
     summary: null,

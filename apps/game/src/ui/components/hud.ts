@@ -2,6 +2,7 @@ import { h } from "@sunny-golf/ui";
 import type { Hot } from "../hot";
 import type { UIStore } from "../store";
 import { createClubBar } from "./club-bar";
+import { createCoinPill } from "./coin-pill";
 import { createHintPill } from "./hint-pill";
 import { createHoleCard } from "./hole-card";
 import { createHudActions } from "./hud-actions";
@@ -20,15 +21,17 @@ export function createHud(store: UIStore, hot: Hot): HTMLElement {
     h(
       "header",
       { class: "flex items-start justify-between gap-2.5 max-[350px]:flex-wrap" },
-      // 信息卡与风向标：窄屏上下叠放，宽屏并排
+      // 信息卡、风向标与金币：窄屏上下叠放，宽屏并排（放不下时换行，不压到操作按钮）
       h(
         "div",
         {
           class:
-            "flex flex-col items-start gap-1.5 min-[520px]:flex-row min-[520px]:items-start min-[520px]:gap-2.5",
+            "flex flex-col items-start gap-1.5 min-[520px]:flex-row min-[520px]:flex-wrap " +
+            "min-[520px]:items-start min-[520px]:gap-2.5",
         },
         createHoleCard(store, hot),
         createWindPill(hot),
+        createCoinPill(store),
       ),
       createHudActions(store),
     ),

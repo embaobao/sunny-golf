@@ -48,6 +48,35 @@ function createRow(
 export function createSummaryScreen(store: UIStore): HTMLElement {
   const title = createPanelTitle("summary-title", "");
   const relation = createPanelText("");
+  // 本轮的收获：星级合计、获得金币与当前连击
+  const roundStars = h(
+    "b",
+    { class: "text-ink tabular-nums", dataset: { stat: "round-stars" } },
+    "0",
+  );
+  const roundCoins = h(
+    "b",
+    { class: "text-ink tabular-nums", dataset: { stat: "round-coins" } },
+    "0",
+  );
+  const roundStreak = h(
+    "b",
+    { class: "text-ink tabular-nums", dataset: { stat: "round-streak" } },
+    "0",
+  );
+  // 用 div 而不是 p：面板里 p 的顺序（说明、个人最佳）已有测试在读
+  const round = h(
+    "div",
+    {
+      class:
+        "-mt-[6px] mb-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 " +
+        "text-[12.5px] font-extrabold text-ink-soft short-landscape:mb-1.5",
+      dataset: { slot: "round-totals" },
+    },
+    h("span", null, "本轮 ", roundStars, " 星"),
+    h("span", null, "金币 ", roundCoins),
+    h("span", null, "连击 ", roundStreak),
+  );
   const body = h("tbody");
   const best = h("p", {
     class: "mt-2.5 text-[12.5px] font-extrabold text-ink-soft short-landscape:mt-1.5",
@@ -64,6 +93,7 @@ export function createSummaryScreen(store: UIStore): HTMLElement {
         createPanelKicker("三洞巡回赛 · 完赛"),
         title,
         relation,
+        round,
         h(
           "table",
           { class: "w-full border-collapse text-[14.5px] font-bold short-landscape:text-[13.5px]" },
@@ -122,6 +152,9 @@ export function createSummaryScreen(store: UIStore): HTMLElement {
         ),
       );
       best.textContent = d.bestText;
+      roundStars.textContent = String(d.stars ?? 0);
+      roundCoins.textContent = String(d.coins ?? 0);
+      roundStreak.textContent = String(d.streak ?? 0);
     },
   );
   store.watch(

@@ -55,6 +55,8 @@
   /* 动效 */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --animate-bump: bump 0.4s var(--ease-out);
+  /* 星星逐颗弹出：配合 animation-delay 错开，避免用每帧的 JS 定时器 */
+  --animate-star-pop: star-pop 0.45s var(--ease-out) backwards;
   --animate-nudge: nudge 1.6s ease-in-out infinite;
   --animate-flash: flash 0.55s ease-out;
 
@@ -120,5 +122,21 @@
   }
   100% {
     opacity: 0;
+  }
+}
+
+/* 星星弹出：从下方缩着冒出来 */
+@keyframes star-pop {
+  0% {
+    transform: scale(0.2) translateY(6px);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.18) translateY(0);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
   }
 }

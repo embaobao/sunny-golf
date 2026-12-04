@@ -1,3 +1,5 @@
+import type { HoleReward } from "@sunny-golf/core";
+
 export type ScreenName = "start" | "pause" | "help" | "hole" | "summary";
 export type ToastTone = "info" | "good" | "bad";
 export type ViewMode = "follow" | "top";
@@ -28,6 +30,14 @@ export interface HolePanelData {
   title: string;
   total: number;
   isLast: boolean;
+  /** 本洞的星级 0..3 */
+  stars?: number;
+  /** 本洞的金币明细 */
+  coins?: HoleReward;
+  /** 是否刷新了该洞的最好成绩 */
+  newRecord?: boolean;
+  /** 本洞之后的连击 */
+  streak?: number;
 }
 
 export interface SummaryRow {
@@ -45,6 +55,12 @@ export interface SummaryData {
   parTotal: number;
   diff: number;
   bestText: string;
+  /** 本轮的星级合计 */
+  stars?: number;
+  /** 本轮获得的金币 */
+  coins?: number;
+  /** 当前连击 */
+  streak?: number;
 }
 
 export interface ToastData {

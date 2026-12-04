@@ -23,6 +23,7 @@ import { Effects } from "./effects";
 import { Game } from "./game";
 import { InputController } from "./input";
 import { Perf } from "./perf";
+import { getProfile, loadProfile, saveProfile } from "./profile";
 import { Quality } from "./quality";
 import { SceneManager } from "./scene";
 import { SpeedLines } from "./speed-lines";
@@ -50,6 +51,9 @@ const Utils = {
   yawTo,
 };
 
+/** 档案的读写入口 */
+const Profile = { getProfile, loadProfile, saveProfile };
+
 /** window.SunnyGolf 暴露的全部模块 */
 export interface SunnyGolfGlobal {
   Config: typeof Config;
@@ -71,6 +75,7 @@ export interface SunnyGolfGlobal {
   SpeedLines: typeof SpeedLines;
   Confetti: typeof Confetti;
   Wind: typeof Wind;
+  Profile: typeof Profile;
 }
 
 declare global {
@@ -100,6 +105,7 @@ window.SunnyGolf = {
   SpeedLines,
   Confetti,
   Wind,
+  Profile,
 };
 
 async function boot(): Promise<void> {

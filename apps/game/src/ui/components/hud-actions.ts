@@ -21,9 +21,10 @@ export function createHudActions(store: UIStore): HTMLElement {
     ariaLabel: "暂停",
     onClick: () => store.getState().handlers?.onPause(),
   });
+  // shrink-0：左上角信息变多时也不要把操作按钮压扁（触控目标要够 44px）
   const el = h(
     "div",
-    { class: "pointer-events-auto flex gap-[7px]", dataset: { slot: "hud-actions" } },
+    { class: "pointer-events-auto flex shrink-0 gap-[7px]", dataset: { slot: "hud-actions" } },
     view,
     sound,
     pause,

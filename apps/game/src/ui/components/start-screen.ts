@@ -1,4 +1,4 @@
-import { createButton, createGlassCard, createScreen, h } from "@sunny-golf/ui";
+import { createButton, createGlassCard, createScreen, h, icon } from "@sunny-golf/ui";
 import type { UIStore } from "../store";
 
 const STEPS: ReadonlyArray<readonly [string, string]> = [
@@ -14,6 +14,38 @@ export function createStartScreen(store: UIStore): HTMLElement {
     className: "w-full",
     onClick: () => store.getState().handlers?.onStart(),
   });
+  // 累计成绩：星数与金币。底色用不透明的浅色片，天空与深绿色球场下都看得清
+  const starsValue = h("b", { class: "tabular-nums", dataset: { stat: "total-stars" } }, "0");
+  const coinsValue = h("b", { class: "tabular-nums", dataset: { stat: "total-coins" } }, "0");
+  const totals = h(
+    "div",
+    {
+      class: "mb-3.5 flex items-center justify-center gap-2.5 short-landscape:mb-2.5",
+      dataset: { slot: "totals" },
+    },
+    h(
+      "span",
+      {
+        class:
+          "flex items-center gap-1.5 rounded-full bg-white/70 px-[11px] py-[5px] " +
+          "text-[13px] font-extrabold text-ink",
+      },
+      icon("star", "size-[15px] shrink-0 stroke-[1.7] text-ink"),
+      starsValue,
+      h("span", { class: "font-bold text-ink-soft" }, "星"),
+    ),
+    h(
+      "span",
+      {
+        class:
+          "flex items-center gap-1.5 rounded-full bg-white/70 px-[11px] py-[5px] " +
+          "text-[13px] font-extrabold text-ink",
+      },
+      icon("coin", "size-[15px] shrink-0 stroke-[1.7] text-accent-deep"),
+      coinsValue,
+      h("span", { class: "font-bold text-ink-soft" }, "金币"),
+    ),
+  );
   const screen = createScreen({ tone: "clear", titleId: "start-title" });
   screen.setPrimaryButton(start);
   screen.el.appendChild(
@@ -79,10 +111,23 @@ export function createStartScreen(store: UIStore): HTMLElement {
               ),
             ),
           ),
+          totals,
           start,
         ],
       }),
     ),
+  );
+  store.watch(
+    (s) => s.totalStars,
+    (stars) => {
+      starsValue.textContent = String(stars);
+    },
+  );
+  store.watch(
+    (s) => s.coins,
+    (coins) => {
+      coinsValue.textContent = String(coins);
+    },
   );
   store.watch(
     (s) => s.screens.start,

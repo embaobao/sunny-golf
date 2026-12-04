@@ -483,6 +483,55 @@ expect(
   "关掉「预览含风」后落点环位置应不同 " + JSON.stringify(wind),
 );
 
+/* ---------- 奖励与存档：单洞面板出现星级与金币，刷新后金币保留 ---------- */
+const reward = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  // 回到第 1 洞，用调试推杆把球送进洞：走真实的进洞判定与结算
+  d.loadHole(0);
+  d.beginTurn();
+  d.puttToHole();
+  let n = 0;
+  while (G.Game.getSnapshot().state !== "holeSummary" && n < 1200) {
+    d.advance(1, 1 / 60);
+    n++;
+  }
+  return {
+    state: G.Game.getSnapshot().state,
+    stars: document.querySelectorAll('[data-slot="star"][data-lit="true"]').length,
+    total: document.querySelector('[data-stat="coins"]')?.textContent ?? null,
+    base: document.querySelector('[data-stat="coin-base"]')?.textContent ?? null,
+    streak: document.querySelector('[data-stat="coin-streak"]')?.textContent ?? null,
+    hud: document.querySelector('[data-slot="coin-value"]')?.textContent ?? null,
+    coins: G.Game.getSnapshot().coins,
+  };
+});
+expect(reward.state === "holeSummary", "推杆进洞后应进入单洞结算，实际 " + reward.state);
+expect(reward.stars === 3, "一杆进洞应是 3 星，实际 " + reward.stars);
+expect(reward.base === "10", "基础金币应为 10，实际 " + reward.base);
+expect(reward.streak === "5", "连击金币应为 5，实际 " + reward.streak);
+expect(reward.total === "139", "一杆进洞合计应是 139 金币，实际 " + reward.total);
+expect(reward.hud === String(reward.coins), "HUD 金币应与档案一致 " + JSON.stringify(reward));
+
+/* ---------- 存档：刷新后金币与星数仍然保留 ---------- */
+await page.reload();
+await page.waitForFunction(
+  () => {
+    const G = window.SunnyGolf;
+    return !!(G && G.Game._debug.course && G.Game.getSnapshot().state === "menu");
+  },
+  null,
+  { timeout: 30000 },
+);
+const kept = await page.evaluate(() => ({
+  hud: document.querySelector('[data-slot="coin-value"]')?.textContent ?? null,
+  coins: window.SunnyGolf.Game.getSnapshot().coins,
+  stars: document.querySelector('[data-stat="total-stars"]')?.textContent ?? null,
+}));
+expect(kept.coins === reward.coins, "刷新后金币应保留，实际 " + kept.coins);
+expect(kept.hud === String(reward.coins), "刷新后 HUD 金币应保留，实际 " + kept.hud);
+expect(kept.stars === "3", "刷新后累计星数应保留，实际 " + kept.stars);
+
 await browser.close();
 if (problems.length) {
   console.error(problems.join("\n"));

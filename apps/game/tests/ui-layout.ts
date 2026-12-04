@@ -32,6 +32,18 @@ const HOLE_PANEL = {
   title: "小鸟球",
   total: 5,
   isLast: false,
+  stars: 3,
+  coins: {
+    stars: 3,
+    base: 10,
+    starCoins: 24,
+    bonus: 15,
+    streakCoins: 10,
+    total: 59,
+    nextStreak: 2,
+  },
+  newRecord: true,
+  streak: 2,
 };
 const SUMMARY = {
   rows: [
@@ -43,6 +55,9 @@ const SUMMARY = {
   parTotal: 12,
   diff: 1,
   bestText: "刷新个人最佳！",
+  stars: 6,
+  coins: 128,
+  streak: 2,
 };
 
 const problems: string[] = [];
@@ -101,10 +116,13 @@ function audit(page: Page, viewport: string, state: string): Promise<string[]> {
         const title = openScreen?.querySelector("h1") ?? null;
         const card = openScreen?.querySelector('[data-slot="glass-card"]') ?? null;
         const button = openScreen?.querySelector('[data-slot="button"]') ?? null;
+        const totals = q('[data-slot="totals"]');
         const titleRect = inViewport(title, "标题");
         const cardRect = inViewport(card, "说明卡");
-        inViewport(button, "开始按钮");
+        const totalsRect = inViewport(totals, "累计成绩");
+        const buttonRect = inViewport(button, "开始按钮");
         noOverlap(titleRect, cardRect, "标题与说明卡");
+        noOverlap(totalsRect, buttonRect, "累计成绩与开始按钮");
         touchTarget(button, "开始按钮");
         if (q('[data-slot="hud"]')?.getAttribute("data-on") !== "false")
           found.push(`${tag}: 开始界面时 HUD 应隐藏`);
@@ -113,6 +131,7 @@ function audit(page: Page, viewport: string, state: string): Promise<string[]> {
       if (state === "hud") {
         const holeCard = inViewport(q('[data-slot="hole-card"]'), "信息卡");
         const windPill = inViewport(q('[data-slot="wind-pill"]'), "风向标");
+        const coinPill = inViewport(q('[data-slot="coin-pill"]'), "金币计数");
         const actions = inViewport(q('[data-slot="hud-actions"]'), "操作按钮组");
         const hint = inViewport(q('[data-slot="hint"]'), "提示");
         const power = inViewport(q('[data-slot="power-card"]'), "力度条");
@@ -122,6 +141,10 @@ function audit(page: Page, viewport: string, state: string): Promise<string[]> {
         noOverlap(windPill, holeCard, "风向标与信息卡");
         noOverlap(windPill, actions, "风向标与操作按钮");
         noOverlap(windPill, clubs, "风向标与球杆栏");
+        noOverlap(coinPill, holeCard, "金币计数与信息卡");
+        noOverlap(coinPill, windPill, "金币计数与风向标");
+        noOverlap(coinPill, actions, "金币计数与操作按钮");
+        noOverlap(coinPill, clubs, "金币计数与球杆栏");
         noOverlap(hint, power, "提示与力度条");
         noOverlap(hint, clubs, "提示与球杆栏");
         noOverlap(power, clubs, "力度条与球杆栏");
@@ -133,6 +156,21 @@ function audit(page: Page, viewport: string, state: string): Promise<string[]> {
           inViewport(el, `球杆按钮 ${i}`);
           touchTarget(el, `球杆按钮 ${i}`);
         });
+      }
+
+      if (state === "hole") {
+        // 星级、金币明细与合计都要在面板里，不能被挤出去
+        const stars = inViewport(q('[data-slot="stars"]'), "星级");
+        const breakdown = inViewport(q('[data-slot="coin-breakdown"]'), "金币明细");
+        const coinTotal = inViewport(q('[data-slot="coin-total"]'), "金币合计");
+        const record = q('[data-slot="new-record"]');
+        if (record instanceof HTMLElement && !record.hidden) inViewport(record, "新纪录");
+        noOverlap(stars, breakdown, "星级与金币明细");
+        noOverlap(breakdown, coinTotal, "金币明细与金币合计");
+      }
+
+      if (state === "summary") {
+        inViewport(q('[data-slot="round-totals"]'), "本轮统计");
       }
 
       if (state === "pause" || state === "hole" || state === "summary") {
