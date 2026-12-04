@@ -1,18 +1,18 @@
 import { expect, test } from "bun:test";
 import { createModel } from "@sunny-golf/core";
-import { HOLES } from "@sunny-golf/levels";
+import { FLAT_HOLE } from "./fixtures";
 
-test("第 1 洞：发球台在球道上，洞在果岭内，界外判定正确", () => {
-  const m = createModel(HOLES[0], 0);
+test("发球台在球道上，洞在果岭内，界外判定正确", () => {
+  const m = createModel(FLAT_HOLE, 0);
   expect(m.surfaceAt(m.tee.x, m.tee.z)).toBe("fairway");
   expect(m.surfaceAt(m.hole.x, m.hole.z)).toBe("green");
-  expect(m.surfaceAt(999, 999)).toBe("ob");
+  expect(m.surfaceAt(40, 0)).toBe("ob");
   expect(m.heightAt(m.tee.x, m.tee.z)).toBeCloseTo(m.tee.y, 6);
 });
 
 test("同一洞两次生成的树完全一致（确定性）", () => {
-  const a = createModel(HOLES[1], 1);
-  const b = createModel(HOLES[1], 1);
+  const a = createModel(FLAT_HOLE, 0);
+  const b = createModel(FLAT_HOLE, 0);
   expect(a.trees.length).toBe(b.trees.length);
-  expect(a.trees.map((t) => [t.x, t.z, t.s])).toEqual(b.trees.map((t) => [t.x, t.z, t.s]));
+  expect(a.trees).toEqual(b.trees);
 });

@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { LevelPackSchema } from "@sunny-golf/core/level-schema";
+import { z } from "zod";
 import { HOLES, LEVEL_PACKS } from "../src/index";
 
 test("球场包数量与顺序", () => {
@@ -9,8 +11,8 @@ test("三洞的标准杆依次为 3 / 4 / 5", () => {
   expect(HOLES.map((h) => h.par)).toEqual([3, 4, 5]);
 });
 
-test("HOLES 与关卡数据是同一份", () => {
-  expect(HOLES).toHaveLength(3);
+test("三个球场包都通过 schema 校验", () => {
+  expect(() => z.array(LevelPackSchema).parse(LEVEL_PACKS)).not.toThrow();
 });
 
 test("第 1 洞关键数值与 1.0 版本一致", () => {

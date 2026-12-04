@@ -6,8 +6,16 @@ const root = join(import.meta.dir, "..", "..", "..");
 const legacy = pathToFileURL(join(root, process.env.LEGACY_HTML || "legacy/golf.html")).href;
 const next = pathToFileURL(join(root, "apps", "game", "dist", "index.html")).href;
 
+/** 一次击球后的球位快照 */
+interface BallSnapshot {
+  x: number;
+  y: number;
+  z: number;
+  mode: string;
+}
+
 const browser = await chromium.launch();
-const results = [];
+const results: { name: string; ball: BallSnapshot; strokes: number }[] = [];
 for (const [name, url] of [
   ["legacy", legacy],
   ["new", next],
@@ -28,9 +36,10 @@ for (const [name, url] of [
   });
   await page.evaluate(async () => {
     const G = window.SunnyGolf;
-    const canvas = document.getElementById("scene");
-    const mk = (x, y) => new Touch({ identifier: 1, target: canvas, clientX: x, clientY: y });
-    const fire = (type, pts) =>
+    const canvas = document.getElementById("scene") as HTMLCanvasElement;
+    const mk = (x: number, y: number) =>
+      new Touch({ identifier: 1, target: canvas, clientX: x, clientY: y });
+    const fire = (type: string, pts: number[][]) =>
       canvas.dispatchEvent(
         new TouchEvent(type, {
           cancelable: true,

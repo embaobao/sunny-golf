@@ -14,7 +14,7 @@
 
 ```bash
 bun install
-bun run build      # 产出 public/index.html（单文件，可直接双击打开）
+bun run build      # 产出 apps/game/dist/index.html（单文件，可直接双击打开）
 bun run dev        # 本地预览 http://localhost:5173/
 ```
 
@@ -22,30 +22,42 @@ bun run dev        # 本地预览 http://localhost:5173/
 
 | 命令 | 作用 |
 | --- | --- |
-| `bun run build` | 打包并内联成单文件 `public/index.html` |
+| `bun run build` | 打包并内联成单文件 `apps/game/dist/index.html` |
 | `bun run dev` | 静态服务预览构建产物 |
+| `bun run check` | 类型检查（core / levels / game 三个包）+ Biome lint |
+| `bun run format` | Biome 自动格式化与安全修复 |
 | `bun run check:levels` | 用物理核心自动求解，确认每一洞可通关 |
 | `bun test` | 单元测试 |
-| `bun run test:smoke` | 无头浏览器冒烟测试（先执行 `bunx playwright install chromium`） |
+| `bun run test:smoke` | 无头浏览器冒烟测试（先执行 `bun x playwright install chromium`） |
 | `bun run test:parity` | 新旧版本行为对照（只在本地跑，旧版需要联网） |
-| `bun run ci` | 构建、关卡校验、单元测试、冒烟测试依次执行 |
+| `bun run ci` | 类型检查、lint、构建、关卡校验、单元测试、冒烟与对照依次执行 |
 
 ## 目录
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/` | 游戏源码，按模块拆分 |
-| `src/levels/` | 关卡数据（JSON） |
-| `tools/` | 构建、本地服务、关卡校验 |
-| `tests/` | 单元测试与浏览器测试 |
+| `apps/game/` | 客户端：渲染、输入、界面、音效与主流程，产物是单文件 HTML |
+| `packages/core/` | 纯逻辑：物理、球场模型、参数与工具，不依赖 DOM 与 three.js |
+| `packages/levels/` | 关卡数据（JSON）与关卡校验 |
 | `legacy/golf.html` | 1.0 单文件版本（Three.js 走 CDN），保留作对照 |
-| `docs/` | 架构说明、关卡制作指南、设计提案与实施计划 |
+| `docs/` | 架构说明、关卡制作指南、架构决策记录、设计提案与实施计划 |
+
+依赖方向：`apps/game` → `@sunny-golf/levels` → `@sunny-golf/core`。
+
+## 开发工具
+
+```bash
+bun run check     # 提交前必跑：类型检查 + lint
+bun run format    # 统一格式
+bun run ci        # 完整流水线：类型检查、lint、构建、关卡校验、单测、冒烟、对照
+```
 
 ## 文档
 
 - [架构说明](docs/architecture.md)
 - [关卡制作指南](docs/level-guide.md)
 - [贡献指南](CONTRIBUTING.md)
+- [架构决策记录](docs/adr/)
 
 ## 许可证
 

@@ -6,8 +6,8 @@
   "scripts": {
     "build": "bun run scripts/build.ts",
     "dev": "bun run scripts/serve.ts",
-    "test:smoke": "bun run tests/smoke.mjs",
-    "test:parity": "bun run tests/parity.mjs"
+    "test:smoke": "bun run tests/smoke.ts",
+    "test:parity": "bun run tests/parity.ts"
   },
   "dependencies": {
     "@sunny-golf/core": "workspace:*",

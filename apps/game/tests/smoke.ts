@@ -5,10 +5,10 @@ import { chromium } from "playwright";
 const file = pathToFileURL(join(import.meta.dir, "..", "dist", "index.html")).href;
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 640, height: 768 }, hasTouch: true });
-const problems = [];
+const problems: string[] = [];
 // Chromium 的 GPU 进程会把驱动层性能提示转发到页面控制台（如 "GL Driver Message ... GPU stall"），
 // 旧版本同样会出现，且与页面代码无关，这里只保留应用自身抛出的错误与告警。
-const isBrowserNoise = (text) => /GL Driver Message|\[\.WebGL-/.test(text);
+const isBrowserNoise = (text: string): boolean => /GL Driver Message|\[\.WebGL-/.test(text);
 page.on("console", (m) => {
   if (m.type() !== "error" && m.type() !== "warning") return;
   if (isBrowserNoise(m.text())) return;
@@ -34,9 +34,10 @@ await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "
 // 用合成触摸事件完成一次下拉蓄力并击球
 const shot = await page.evaluate(async () => {
   const G = window.SunnyGolf;
-  const canvas = document.getElementById("scene");
-  const mk = (x, y) => new Touch({ identifier: 1, target: canvas, clientX: x, clientY: y });
-  const fire = (type, pts) =>
+  const canvas = document.getElementById("scene") as HTMLCanvasElement;
+  const mk = (x: number, y: number) =>
+    new Touch({ identifier: 1, target: canvas, clientX: x, clientY: y });
+  const fire = (type: string, pts: number[][]) =>
     canvas.dispatchEvent(
       new TouchEvent(type, {
         cancelable: true,
