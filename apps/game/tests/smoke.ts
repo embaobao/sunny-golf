@@ -47,6 +47,11 @@ expect(start.title === "晴空高尔夫", "开始界面标题 " + JSON.stringify
 expect(start.steps === 3, "玩法步骤应为 3 条");
 expect(start.button === "开始挥杆", "开始按钮文案");
 expect(start.hudOn === "false", "开始界面时 HUD 应隐藏");
+const menuWind = await page.evaluate(() => {
+  const pill = document.querySelector('[data-slot="wind-pill"]');
+  return pill ? getComputedStyle(pill).display : null;
+});
+expect(menuWind === "none", "开始界面不应显示风标，实际 display=" + menuWind);
 
 await page.getByRole("button", { name: "开始挥杆" }).click();
 await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "aiming", null, {
@@ -78,12 +83,16 @@ expect(hud.hintOn === "true", "操作提示应显示");
 const windHole1 = await page.evaluate(() => {
   const pill = document.querySelector('[data-slot="wind-pill"]');
   return {
-    text: pill?.textContent ?? null,
+    display: pill ? getComputedStyle(pill).display : null,
+    text: document.querySelector('[data-slot="wind-speed"]')?.textContent ?? null,
+    label: document.querySelector('[data-slot="wind-tier"]')?.textContent ?? null,
     tier: pill?.getAttribute("data-tier") ?? null,
     arrow: document.querySelector('[data-slot="wind-arrow"]')?.getAttribute("style") ?? null,
   };
 });
+expect(windHole1.display === "flex", "开局后风标应显示，实际 display=" + windHole1.display);
 expect(windHole1.text === "0.0 m/s", "第 1 洞风标应显示 0.0 m/s，实际 " + windHole1.text);
+expect(windHole1.label === "静风", "第 1 洞风力文字应为静风，实际 " + windHole1.label);
 expect(windHole1.tier === "0", "第 1 洞风力分档应为静风，实际 " + windHole1.tier);
 
 await page.getByRole("radio", { name: /推杆/ }).click();
@@ -442,7 +451,8 @@ const wind = await page.evaluate(() => {
   d.beginTurn();
   d.advance(2, 1 / 60);
   const pill = document.querySelector('[data-slot="wind-pill"]');
-  const text = pill?.textContent ?? null;
+  const text = document.querySelector('[data-slot="wind-speed"]')?.textContent ?? null;
+  const label = document.querySelector('[data-slot="wind-tier"]')?.textContent ?? null;
   const tier = pill?.getAttribute("data-tier") ?? null;
   const arrow = document.querySelector('[data-slot="wind-arrow"]')?.getAttribute("style") ?? null;
 
@@ -461,9 +471,10 @@ const wind = await page.evaluate(() => {
   const switched = document
     .querySelector('[role="switch"][aria-label="预览含风"]')
     ?.getAttribute("aria-checked");
-  return { text, tier, arrow, on, off, switched };
+  return { text, label, tier, arrow, on, off, switched };
 });
 expect(wind.text === "2.8 m/s", "第 2 洞风标应显示 2.8 m/s，实际 " + wind.text);
+expect(wind.label === "微风", "第 2 洞风力文字应为微风，实际 " + wind.label);
 expect(wind.tier === "1", "第 2 洞风力分档应为微风，实际 " + wind.tier);
 expect((wind.arrow ?? "").includes("rotate("), "风标箭头应带旋转角，实际 " + wind.arrow);
 expect(wind.switched === "false", "点「预览含风」开关后应关闭，实际 " + wind.switched);

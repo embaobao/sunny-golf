@@ -102,7 +102,7 @@ test("无风时飞行积分与加风之前逐位相同", () => {
   expect(p.ball.z).toBe(-52.94201167215837);
 });
 
-test("5 m/s 侧风把球吹偏 3–8 m，顶风少飞、顺风多飞", () => {
+test("5 m/s 侧风把球吹偏 3–8 m；顶风少飞、顺风多飞（以停球点计）", () => {
   const noWind = shoot(createModel(WIND_HOLE, 0), iron, 0.95);
   const side = shoot(createModel(WIND_HOLE, 0, { wind: { x: 5, z: 0 } }), iron, 0.95);
   const head = shoot(createModel(WIND_HOLE, 0, { wind: { x: 0, z: 5 } }), iron, 0.95);
@@ -113,7 +113,9 @@ test("5 m/s 侧风把球吹偏 3–8 m，顶风少飞、顺风多飞", () => {
   expect(Math.abs(side.landX - noWind.landX)).toBeLessThanOrEqual(8);
   expect(Math.abs(side.x - noWind.x)).toBeGreaterThanOrEqual(3);
   expect(Math.abs(side.x - noWind.x)).toBeLessThanOrEqual(8);
-  // 顶风：比无风少飞 ≥ 8 m（z 越小越远，顶风的 z 更大）
+  // 顶风 / 顺风按停球点计（z 越小越远）：落点上的差值更小，顺风在落点上不到 4 m，
+  // 而停球点才是玩家实际看到的结果
+  // 顶风：比无风少飞 ≥ 8 m
   expect(head.z - noWind.z).toBeGreaterThanOrEqual(8);
   // 顺风：比无风多飞 ≥ 4 m
   expect(tail.z - noWind.z).toBeLessThanOrEqual(-4);
