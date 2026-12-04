@@ -1,0 +1,20 @@
+{
+  "name": "@sunny-golf/game",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun run scripts/build.ts",
+    "dev": "bun run scripts/serve.ts",
+    "test:smoke": "bun run tests/smoke.mjs",
+    "test:parity": "bun run tests/parity.mjs"
+  },
+  "dependencies": {
+    "@sunny-golf/core": "workspace:*",
+    "@sunny-golf/levels": "workspace:*",
+    "three": "0.160.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.160.0"
+  }
+}

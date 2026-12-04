@@ -1,0 +1,16 @@
+{
+  "name": "@sunny-golf/levels",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "bun run src/cli/check-levels.ts"
+  },
+  "dependencies": {
+    "@sunny-golf/core": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

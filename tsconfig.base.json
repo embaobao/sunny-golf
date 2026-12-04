@@ -17,10 +17,10 @@
     "skipLibCheck": true,
     "noEmit": true,
     "types": ["bun"],
-    "baseUrl": ".",
     "paths": {
-      "@sunny-golf/core": ["packages/core/src/index.ts"],
-      "@sunny-golf/levels": ["packages/levels/src/index.ts"]
+      "@sunny-golf/core": ["./packages/core/src/index.ts"],
+      "@sunny-golf/core/*": ["./packages/core/src/*"],
+      "@sunny-golf/levels": ["./packages/levels/src/index.ts"]
     }
   }
 }

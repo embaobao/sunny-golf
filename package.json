@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "description": "晴空高尔夫 3D —— 移动端可玩的 3D 高尔夫游戏",
-  "workspaces": ["apps/*", "packages/*"],
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
     "build": "bun run --filter '@sunny-golf/game' build",
     "dev": "bun run --filter '@sunny-golf/game' dev",

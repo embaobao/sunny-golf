@@ -1,0 +1,53 @@
+import { z } from "zod";
+
+/*
+ * 关卡数据 schema：球场包、关卡、客户端、校验器与服务端共用。
+ * 坐标系：发球台在原点附近，球洞沿 -Z 方向延伸，单位为米。
+ */
+
+const Vec2Schema = z.object({ x: z.number(), z: z.number() });
+
+const CircleSchema = Vec2Schema.extend({ r: z.number().positive() });
+
+const TreeDefSchema = Vec2Schema.extend({
+  s: z.number().positive().optional(),
+  type: z.enum(["pine", "round"]).optional(),
+});
+
+const GreenDefSchema = Vec2Schema.extend({
+  r: z.number().positive(),
+  slopeX: z.number(),
+  slopeZ: z.number(),
+});
+
+export const HoleDefSchema = z.object({
+  name: z.string().min(1),
+  par: z.number().int().min(3).max(6),
+  seed: z.number().int(),
+  tee: Vec2Schema,
+  green: GreenDefSchema,
+  hole: Vec2Schema,
+  /** 球道中线折线；距中线 ≤ fairwayWidth 为球道，≤ roughWidth 为长草，再远即出界 */
+  path: z.array(Vec2Schema).min(2),
+  fairwayWidth: z.number().positive(),
+  roughWidth: z.number().positive(),
+  /** 沙坑（圆形） */
+  bunkers: z.array(CircleSchema),
+  /** 水池（圆形） */
+  waters: z.array(CircleSchema),
+  /** 场内障碍树；场外森林带由 seed 自动生成 */
+  trees: z.array(TreeDefSchema),
+});
+
+export const LevelPackSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  holes: z.array(HoleDefSchema).min(1),
+});
+
+export type Vec2 = z.infer<typeof Vec2Schema>;
+export type CircleDef = z.infer<typeof CircleSchema>;
+export type TreeDef = z.infer<typeof TreeDefSchema>;
+export type GreenDef = z.infer<typeof GreenDefSchema>;
+export type HoleDef = z.infer<typeof HoleDefSchema>;
+export type LevelPack = z.infer<typeof LevelPackSchema>;

@@ -1,0 +1,13 @@
+{
+  "name": "@sunny-golf/core",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./level-schema": "./src/level-schema.ts"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}
