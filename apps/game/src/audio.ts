@@ -1,48 +1,83 @@
-import { Utils } from "./utils.js";
+import { clamp } from "@sunny-golf/core";
 
 /* =========================================================
  * 12. AudioManager —— Web Audio 合成音效（不加载任何音频文件）
  *     浏览器要求用户手势后才能发声，因此首次触摸 / 点击时调用 unlock()。
  * ========================================================= */
 
+/** 振荡器音的参数 */
+interface ToneOptions {
+  type?: OscillatorType;
+  freq: number;
+  to?: number;
+  dur: number;
+  gain?: number;
+  attack?: number;
+  delay?: number;
+}
+
+/** 滤波噪声的参数 */
+interface NoiseOptions {
+  type?: BiquadFilterType;
+  freq?: number;
+  to?: number;
+  dur: number;
+  gain?: number;
+  attack?: number;
+  q?: number;
+  delay?: number;
+}
+
+/** 旧版 Safari 的 webkit 前缀 */
+type AudioContextCtor = typeof AudioContext;
+
 export const AudioManager = (() => {
-  let ctx = null,
-    master = null,
-    noiseBuffer = null;
+  let ctx: AudioContext | null = null;
+  let master: GainNode | null = null;
+  let noiseBuffer: AudioBuffer | null = null;
   let muted = false;
 
-  function ensure() {
+  function ensure(): boolean {
     if (ctx) return true;
-    const AC = window.AudioContext || window.webkitAudioContext;
+    const AC =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: AudioContextCtor }).webkitAudioContext;
     if (!AC) return false;
+    let ac: AudioContext;
     try {
-      ctx = new AC();
-    } catch (err) {
+      ac = new AC();
+    } catch {
       ctx = null;
       return false;
     }
-    master = ctx.createGain();
+    ctx = ac;
+    master = ac.createGain();
     master.gain.value = muted ? 0 : 0.55;
-    master.connect(ctx.destination);
+    master.connect(ac.destination);
 
     // 1 秒白噪声，供挥杆 / 沙坑 / 水花等音效复用
-    noiseBuffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    noiseBuffer = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
     const data = noiseBuffer.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     return true;
   }
 
   /** 在用户手势（touchstart / click）中调用：创建并恢复 AudioContext */
-  function unlock() {
+  function unlock(): void {
     if (!ensure()) return;
-    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    const ac = ctx;
+    if (!ac) return;
+    if (ac.state === "suspended") ac.resume().catch(() => {});
   }
 
   /** 一个带包络的振荡器音 */
-  function tone(o) {
-    const t0 = ctx.currentTime + (o.delay || 0);
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+  function tone(o: ToneOptions): void {
+    const ac = ctx;
+    const out = master;
+    if (!ac || !out) return;
+    const t0 = ac.currentTime + (o.delay || 0);
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
     osc.type = o.type || "sine";
     osc.frequency.setValueAtTime(o.freq, t0);
     if (o.to) osc.frequency.exponentialRampToValueAtTime(o.to, t0 + o.dur);
@@ -50,33 +85,36 @@ export const AudioManager = (() => {
     gain.gain.exponentialRampToValueAtTime(o.gain || 0.3, t0 + (o.attack || 0.008));
     gain.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
     osc.connect(gain);
-    gain.connect(master);
+    gain.connect(out);
     osc.start(t0);
     osc.stop(t0 + o.dur + 0.03);
   }
 
   /** 一段经过滤波的噪声 */
-  function noise(o) {
-    const t0 = ctx.currentTime + (o.delay || 0);
-    const src = ctx.createBufferSource();
+  function noise(o: NoiseOptions): void {
+    const ac = ctx;
+    const out = master;
+    if (!ac || !out) return;
+    const t0 = ac.currentTime + (o.delay || 0);
+    const src = ac.createBufferSource();
     src.buffer = noiseBuffer;
-    const filter = ctx.createBiquadFilter();
+    const filter = ac.createBiquadFilter();
     filter.type = o.type || "lowpass";
     filter.frequency.setValueAtTime(o.freq || 1200, t0);
     if (o.to) filter.frequency.exponentialRampToValueAtTime(o.to, t0 + o.dur);
     filter.Q.value = o.q || 0.8;
-    const gain = ctx.createGain();
+    const gain = ac.createGain();
     gain.gain.setValueAtTime(0.0001, t0);
     gain.gain.exponentialRampToValueAtTime(o.gain || 0.3, t0 + (o.attack || 0.005));
     gain.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(master);
+    gain.connect(out);
     src.start(t0, Math.random() * 0.5);
     src.stop(t0 + o.dur + 0.03);
   }
 
-  const SOUNDS = {
+  const SOUNDS: Record<string, (p?: number) => void> = {
     swing(p) {
       noise({
         type: "bandpass",
@@ -102,7 +140,7 @@ export const AudioManager = (() => {
         freq: 150,
         to: 70,
         dur: 0.09,
-        gain: 0.35 * Utils.clamp((p || 2) / 12, 0.08, 1),
+        gain: 0.35 * clamp((p || 2) / 12, 0.08, 1),
       });
     },
     sand() {
@@ -137,18 +175,20 @@ export const AudioManager = (() => {
   };
 
   /** 播放一个音效；intensity 为 0~1 的强度参数（可选） */
-  function play(name, intensity) {
-    if (muted || !ensure() || ctx.state !== "running") return;
+  function play(name: string, intensity?: number): void {
+    if (muted || !ensure()) return;
+    const ac = ctx;
+    if (!ac || ac.state !== "running") return;
     const fn = SOUNDS[name];
     if (!fn) return;
     try {
       fn(intensity);
-    } catch (err) {
+    } catch {
       /* 音效失败不应影响游戏 */
     }
   }
 
-  function setMuted(next) {
+  function setMuted(next: boolean): void {
     muted = !!next;
     if (master) master.gain.value = muted ? 0 : 0.55;
   }
@@ -157,7 +197,7 @@ export const AudioManager = (() => {
     unlock: unlock,
     play: play,
     setMuted: setMuted,
-    get muted() {
+    get muted(): boolean {
       return muted;
     },
   };
