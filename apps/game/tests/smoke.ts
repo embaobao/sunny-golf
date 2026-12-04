@@ -53,6 +53,15 @@ const menuWind = await page.evaluate(() => {
 });
 expect(menuWind === "none", "开始界面不应显示风标，实际 display=" + menuWind);
 
+/* ---------- 菜单状态：小动物不显示 ---------- */
+const menuAnimals = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  return { visible: d.animals.visible(), total: d.animals.total() };
+});
+expect(menuAnimals.visible === false, "开始界面不应显示动物");
+expect(menuAnimals.total > 0, "第 1 洞应该已经生成了动物");
+
 await page.getByRole("button", { name: "开始挥杆" }).click();
 await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "aiming", null, {
   timeout: 15000,
@@ -614,6 +623,68 @@ expect(second.rounds === 1, "完成一轮后档案轮数应为 1，实际 " + se
 expect(second.streak === 4, "档案连击应为 4，实际 " + second.streak);
 expect(second.coins === 586, "两轮后金币应为 586，实际 " + second.coins);
 expect(second.hud === "586", "HUD 金币应为 586，实际 " + second.hud);
+
+/* ---------- 小动物：球经过身边就惊扰，金币 +3、档案 +1、HUD 同步 ---------- */
+const animals = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  d.freeze(true);
+  d.loadHole(0);
+  d.beginTurn();
+  const counts = d.animals.counts();
+  const before = {
+    coins: G.Game.getSnapshot().coins,
+    stats: G.Profile.getProfile().stats.animals,
+    hud: document.querySelector('[data-slot="coin-value"]')?.textContent ?? null,
+  };
+  // 把球放到兔子旁边并冲过去：走真实的惊扰判定（球速 > 3 m/s 且距离够近）
+  const placed = d.animals.placeBallNear("rabbit");
+  d.advance(4, 1 / 60);
+  const after = {
+    coins: G.Game.getSnapshot().coins,
+    stats: G.Profile.getProfile().stats.animals,
+    hud: document.querySelector('[data-slot="coin-value"]')?.textContent ?? null,
+    toast: document.querySelector('[data-slot="toast"]')?.textContent ?? null,
+    // 金币跳动：数字变化时加 animate-bump 类
+    jump: document.querySelector('[data-slot="coin-value"]')?.className ?? "",
+  };
+  return { counts: counts, before: before, after: after, placed: placed };
+});
+expect(animals.counts !== null, "应该能读到动物的布局");
+expect((animals.counts?.duck ?? 0) === 1, "第 1 洞有 1 个水池，应该是 1 只鸭子");
+expect((animals.counts?.rabbit ?? 0) === 1, "第 1 洞球道 53 米，应该是 1 只兔子");
+expect((animals.counts?.bird ?? 0) === 4, "第 1 洞有 4 棵树，应该是 4 只鸟");
+expect(animals.placed, "应该能把球放到兔子旁边");
+expect(animals.after.coins === animals.before.coins + 3, "惊扰后金币应 +3");
+expect(animals.after.stats === animals.before.stats + 1, "档案 stats.animals 应 +1");
+expect(animals.after.hud === String(animals.after.coins), "HUD 金币应与档案一致");
+expect((animals.after.toast ?? "").includes("受惊"), "应弹出惊扰提示，实际 " + animals.after.toast);
+expect(animals.after.jump.includes("animate-bump"), "金币应跳动一下，实际 " + animals.after.jump);
+
+/* ---------- 小动物不影响物理：同一杆在惊扰前后停球点完全一致 ---------- */
+const physics = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  const shot = (startle: boolean) => {
+    d.loadHole(0);
+    d.beginTurn();
+    d.aimStart(320, 500);
+    d.aimMove(320, 500 + G.InputController.maxPullPx() * 0.7);
+    d.aimEnd();
+    d.advance(2, 1 / 60);
+    // 半空中惊扰一只鸭子：动物会飞走 / 扑水，但不该碰到球
+    if (startle) d.animals.startle("duck");
+    d.advance(600, 1 / 60);
+    const s = G.Game.getSnapshot();
+    return { x: s.ball.x, y: s.ball.y, z: s.ball.z, strokes: s.strokes };
+  };
+  return { a: shot(false), b: shot(true) };
+});
+expect(
+  physics.a.x === physics.b.x && physics.a.y === physics.b.y && physics.a.z === physics.b.z,
+  "动物受惊不应改变球路 " + JSON.stringify(physics),
+);
+expect(physics.a.strokes === physics.b.strokes, "动物受惊不应改变杆数");
 await browser.close();
 if (problems.length) {
   console.error(problems.join("\n"));
