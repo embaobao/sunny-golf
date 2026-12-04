@@ -6,10 +6,12 @@ import { chromium, type Page } from "playwright";
 /**
  * 渲染基线：冻结主循环 → 复位 → 固定步长推进 → 渲染一帧 → 与 tests/baselines/*.png 逐像素比较。
  *
- *   bun run tests/render-baseline.ts  校验（CI 用）
+ *   bun run tests/render-baseline.ts                                   校验（CI 用）
+ *   bun run tests/render-baseline.ts -- --update --only=menu-120-grade 重新生成指定基线
  *
- * 三个用例都是 1.0 的黄金画面，只能由 render-golden.ts 从 legacy/golf.html 生成；
- * 这里拒绝覆盖它们（加 --force 才允许）。
+ * menu-120 / menu-600 / menu-1800 是 1.0 的黄金画面，只能由 render-golden.ts 从 legacy/golf.html 生成；
+ * 这里拒绝覆盖它们（加 --force 才允许）。menu-120-grade / menu-120-bloom 没有 1.0 对应物，
+ * 是新构建自己的回归基线。
  *
  * 判定：单通道差 > 8 的像素不超过总像素的 0.1%，且最大差不超过 64。
  * 只在软件渲染（SwiftShader）下做像素比对；其他渲染器默认跳过，
@@ -35,6 +37,8 @@ const CASES: Case[] = [
   { name: "menu-120", query: "post=off&scale=1&auto=0", steps: 120, golden: true },
   { name: "menu-600", query: "post=off&scale=1&auto=0", steps: 600, golden: true },
   { name: "menu-1800", query: "post=off&scale=1&auto=0", steps: 1800, golden: true },
+  { name: "menu-120-grade", query: "post=grade&scale=1&auto=0", steps: 120, golden: false },
+  { name: "menu-120-bloom", query: "post=bloom&scale=1&auto=0", steps: 120, golden: false },
 ];
 
 const update = process.argv.includes("--update");

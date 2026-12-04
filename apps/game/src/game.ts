@@ -18,6 +18,8 @@ import { Config } from "./config";
 import { CourseBuilder, type GameCourse } from "./course/index";
 import { type BurstOptions, Effects } from "./effects";
 import { InputController } from "./input";
+import { Perf } from "./perf";
+import { Quality } from "./quality";
 import { SceneManager } from "./scene";
 import { GameState, type GameStateName } from "./state";
 import { type AimOverlayData, byId, UIManager } from "./ui";
@@ -403,6 +405,7 @@ export const Game = (() => {
     Effects.resize(SceneManager.renderer.domElement.height, SceneManager.camera.fov);
     AimGuide.init(SceneManager.scene);
     CameraController.init(SceneManager.camera);
+    Quality.init(); // 画质档位：读取设备能力与地址栏参数，初始化渲染管线
 
     UIManager.bind({
       onStart: startGame,
@@ -478,12 +481,15 @@ export const Game = (() => {
    * ========================================================= */
   function frame(now: number): void {
     requestAnimationFrame(frame);
+    const rawMs = now - lastFrameTime;
     // 限制单帧时间增量：卡顿或切回前台时不会让物理"瞬移"
-    const dt = Math.min(Math.max((now - lastFrameTime) / 1000, 0), P.maxFrameDelta);
+    const dt = Math.min(Math.max(rawMs / 1000, 0), P.maxFrameDelta);
     lastFrameTime = now;
     if (frozen || paused) return;
     update(dt);
     SceneManager.render();
+    Quality.frame(rawMs); // 自动降档（用未夹取的帧时间）
+    Perf.frame(rawMs); // 帧率浮层
   }
 
   function update(dt: number): void {

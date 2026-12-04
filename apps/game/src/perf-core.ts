@@ -1,0 +1,218 @@
+import type { PostMode } from "./render-pipeline";
+
+/* =========================================================
+ * 性能与画质档位的纯逻辑：不碰 DOM、不碰 three，可以在 Bun 里单测
+ *   · QUALITY_LADDER    画质档位链：泛光 → 调色 → 直出 → 降分辨率
+ *   · createAutoQuality 连续慢帧就降一档；降了没变快就退回上一档并锁定
+ *   · parseOverrides    解析地址栏的 ?post= ?scale= ?auto= ?fps=
+ *   · initialLevel      按设备能力挑起始档位
+ * ========================================================= */
+
+export interface QualityStep {
+  readonly post: PostMode;
+  /** 像素比系数：1 不降，0.75 / 0.5 为降分辨率 */
+  readonly scale: number;
+}
+
+export const QUALITY_LADDER: readonly QualityStep[] = [
+  { post: "bloom", scale: 1 },
+  { post: "grade", scale: 1 },
+  { post: "off", scale: 1 },
+  { post: "off", scale: 0.75 },
+  { post: "off", scale: 0.5 },
+];
+
+export interface AutoQualityOptions {
+  /** 慢帧阈值（毫秒）。22 ms ≈ 45 fps */
+  slowMs?: number;
+  /** 连续多少个慢帧后降一档 */
+  slowRun?: number;
+  /** 超过这个时长的帧（切后台、卡顿）不计入 */
+  ignoreMs?: number;
+  /** 降档后至少观察多少帧，再判断有没有变快 */
+  cooldownFrames?: number;
+  /** 帧时间统计窗口（帧） */
+  windowFrames?: number;
+  /** 降档后平均帧时间至少要降到原来的这个比例，否则视为"降了也没用" */
+  minGain?: number;
+}
+
+export interface FrameStats {
+  /** 窗口内平均帧时间（毫秒） */
+  frameMs: number;
+  /** 窗口内平均帧率 */
+  fps: number;
+  /** 当前连续慢帧数 */
+  slowRun: number;
+  /** 窗口内样本数 */
+  samples: number;
+}
+
+export interface AutoQuality {
+  /** 记录一帧；返回要切换到的档位，null 表示保持不变 */
+  push(frameMs: number): QualityStep | null;
+  readonly level: number;
+  /** 已锁定：不再自动降档 */
+  readonly locked: boolean;
+  stats(): FrameStats;
+  reset(): void;
+}
+
+const DEFAULTS = {
+  slowMs: 22,
+  slowRun: 90,
+  ignoreMs: 250,
+  cooldownFrames: 240,
+  windowFrames: 60,
+  minGain: 0.92,
+};
+
+function clampLevel(level: number): number {
+  return Math.min(QUALITY_LADDER.length - 1, Math.max(0, Math.floor(level)));
+}
+
+export function createAutoQuality(
+  startLevel: number,
+  options: AutoQualityOptions = {},
+): AutoQuality {
+  const slowMs = options.slowMs ?? DEFAULTS.slowMs;
+  const slowRun = options.slowRun ?? DEFAULTS.slowRun;
+  const ignoreMs = options.ignoreMs ?? DEFAULTS.ignoreMs;
+  const cooldownFrames = options.cooldownFrames ?? DEFAULTS.cooldownFrames;
+  const windowFrames = Math.max(1, Math.floor(options.windowFrames ?? DEFAULTS.windowFrames));
+  const minGain = options.minGain ?? DEFAULTS.minGain;
+
+  const ring = new Float32Array(windowFrames);
+  let count = 0;
+  let cursor = 0;
+  let level = clampLevel(startLevel);
+  let slow = 0;
+  let cooldown = 0;
+  let pending = false;
+  let before = 0;
+  let locked = false;
+
+  function mean(): number {
+    if (count === 0) return 0;
+    let sum = 0;
+    for (let i = 0; i < count; i++) sum += ring[i];
+    return sum / count;
+  }
+
+  function push(frameMs: number): QualityStep | null {
+    // 非正数（重复的时间戳）与超长帧（切后台、卡顿）不参与统计
+    if (!(frameMs > 0) || frameMs > ignoreMs) return null;
+    ring[cursor] = frameMs;
+    cursor = (cursor + 1) % windowFrames;
+    if (count < windowFrames) count++;
+
+    if (locked) return null;
+
+    if (cooldown > 0) {
+      cooldown--;
+      if (cooldown === 0 && pending) {
+        pending = false;
+        // 降了一档却没明显变快：瓶颈不在画质（CPU 或帧率上限），退回上一档并停止自动降档
+        if (mean() > before * minGain) {
+          level = Math.max(0, level - 1);
+          locked = true;
+          return QUALITY_LADDER[level];
+        }
+      }
+      return null;
+    }
+
+    if (frameMs > slowMs) {
+      slow++;
+      if (slow >= slowRun) {
+        slow = 0;
+        if (level + 1 >= QUALITY_LADDER.length) {
+          locked = true;
+          return null;
+        }
+        before = mean();
+        level++;
+        cooldown = cooldownFrames;
+        pending = true;
+        return QUALITY_LADDER[level];
+      }
+    } else {
+      slow = 0;
+    }
+    return null;
+  }
+
+  function stats(): FrameStats {
+    const frameMs = mean();
+    return {
+      frameMs: frameMs,
+      fps: frameMs > 0 ? 1000 / frameMs : 0,
+      slowRun: slow,
+      samples: count,
+    };
+  }
+
+  function reset(): void {
+    count = 0;
+    cursor = 0;
+    slow = 0;
+    cooldown = 0;
+    pending = false;
+  }
+
+  return {
+    push: push,
+    stats: stats,
+    reset: reset,
+    get level(): number {
+      return level;
+    },
+    get locked(): boolean {
+      return locked;
+    },
+  };
+}
+
+export interface QualityOverrides {
+  /** 强制后期模式（指定后关闭自动降档） */
+  post?: PostMode;
+  /** 强制像素比系数（指定后关闭自动降档） */
+  scale?: number;
+  /** 是否允许自动降档 */
+  auto: boolean;
+  /** 是否显示帧率浮层 */
+  fps: boolean;
+}
+
+export function parseOverrides(search: string): QualityOverrides {
+  const params = new URLSearchParams(search);
+  const out: QualityOverrides = {
+    auto: params.get("auto") !== "0",
+    fps: params.get("fps") === "1",
+  };
+  const post = params.get("post");
+  if (post === "off" || post === "grade" || post === "bloom") out.post = post;
+  if (params.has("scale")) {
+    const scale = Number(params.get("scale"));
+    if (Number.isFinite(scale) && scale >= 0.5 && scale <= 1) out.scale = scale;
+  }
+  if (out.post !== undefined || out.scale !== undefined) out.auto = false;
+  return out;
+}
+
+export interface QualityEnv {
+  /** 设备内存（GB）；浏览器不提供时为 undefined */
+  deviceMemory?: number;
+  hardwareConcurrency?: number;
+  /** 以触屏为主的移动设备 */
+  mobile: boolean;
+}
+
+/** 起始档位：低端机直出，移动端调色，桌面端够强才开泛光 */
+export function initialLevel(env: QualityEnv): number {
+  const memory = env.deviceMemory ?? 8;
+  const cores = env.hardwareConcurrency ?? 8;
+  if (memory <= 2 || cores <= 2) return 2;
+  if (env.mobile) return 1;
+  return memory >= 8 || cores >= 8 ? 0 : 1;
+}

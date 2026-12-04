@@ -21,6 +21,8 @@ import { CourseBuilder } from "./course/index";
 import { Effects } from "./effects";
 import { Game } from "./game";
 import { InputController } from "./input";
+import { Perf } from "./perf";
+import { Quality } from "./quality";
 import { SceneManager } from "./scene";
 import { GameState } from "./state";
 import { UIManager } from "./ui";
@@ -55,6 +57,8 @@ export interface SunnyGolfGlobal {
   BallPhysics: typeof BallPhysics;
   CameraController: typeof CameraController;
   InputController: typeof InputController;
+  Perf: typeof Perf;
+  Quality: typeof Quality;
   UIManager: typeof UIManager;
   AudioManager: typeof AudioManager;
   Effects: typeof Effects;
@@ -78,6 +82,8 @@ window.SunnyGolf = {
   BallPhysics,
   CameraController,
   InputController,
+  Perf,
+  Quality,
   UIManager,
   AudioManager,
   Effects,
