@@ -225,3 +225,4 @@ Physics.simulate(yaw, power, club, mods?: ShotMods): Preview;
 - `packages/core` 不依赖 DOM 与 three；zod 不进浏览器包（沿用现有的类型转发）。
 - 既有测试的断言（smoke 的「第 1 洞」「70%」等、ui-layout 的规则）不得放宽；徽章墙的滚动例外要在测试里显式写明。
 - 文件一律 LF；Biome 2.6.10；不引入外部美术或音频资源。
+- 产物预算：M3a–M3e 预计合计 +40 KB，上限从 780,000 上调到 820,000 字节（`CONTRIBUTING.md` 同步）；不引入新的运行时依赖，超过先查是不是把不该进浏览器包的东西打进去了。
