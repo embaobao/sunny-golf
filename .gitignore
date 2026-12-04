@@ -3,6 +3,7 @@ dist/
 apps/game/tests/screenshots/
 public/
 golf-deploy/
+scratch/
 *.log
 *.tsbuildinfo
 .DS_Store

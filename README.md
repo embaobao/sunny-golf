@@ -15,22 +15,24 @@
 ```bash
 bun install
 bun run build      # 产出 apps/game/dist/index.html（单文件，可直接双击打开）
-bun run dev        # 本地预览 http://localhost:5173/
+bun run dev        # Vite 开发服务器（热更新），默认 http://127.0.0.1:5173/
 ```
 
 ## 脚本
 
 | 命令 | 作用 |
 | --- | --- |
-| `bun run build` | 打包并内联成单文件 `apps/game/dist/index.html` |
-| `bun run dev` | 静态服务预览构建产物 |
-| `bun run check` | 类型检查（core / levels / game 三个包）+ Biome lint |
+| `bun run build` | 用 Vite 打包并内联成单文件 `apps/game/dist/index.html` |
+| `bun run dev` | Vite 开发服务器（热更新），默认 `http://127.0.0.1:5173` |
+| `bun run preview` | 用 Vite 预览构建产物，默认 `http://127.0.0.1:4173` |
+| `bun run check` | 类型检查（core / levels / ui / game 四个包）+ Biome lint |
 | `bun run format` | Biome 自动格式化与安全修复 |
 | `bun run check:levels` | 用物理核心自动求解，确认每一洞可通关 |
 | `bun test` | 单元测试 |
 | `bun run test:smoke` | 无头浏览器冒烟测试（先执行 `bun x playwright install chromium`） |
+| `bun run test:ui` | 四种视口 × 六个界面的布局检查，并输出截图到 `apps/game/tests/screenshots/` |
 | `bun run test:parity` | 新旧版本行为对照（只在本地跑，旧版需要联网） |
-| `bun run ci` | 类型检查、lint、构建、关卡校验、单元测试、冒烟与对照依次执行 |
+| `bun run ci` | 类型检查、lint、构建、关卡校验、单元测试、冒烟、界面布局与对照依次执行 |
 
 ## 目录
 
@@ -39,17 +41,19 @@ bun run dev        # 本地预览 http://localhost:5173/
 | `apps/game/` | 客户端：渲染、输入、界面、音效与主流程，产物是单文件 HTML |
 | `packages/core/` | 纯逻辑：物理、球场模型、参数与工具，不依赖 DOM 与 three.js |
 | `packages/levels/` | 关卡数据（JSON）与关卡校验 |
+| `packages/ui/` | 原生组件库与 Tailwind 设计令牌：不依赖 React / Vue，也不依赖 core 与 levels |
 | `legacy/golf.html` | 1.0 单文件版本（Three.js 走 CDN），保留作对照 |
 | `docs/` | 架构说明、关卡制作指南、架构决策记录、设计提案与实施计划 |
 
-依赖方向：`apps/game` → `@sunny-golf/levels` → `@sunny-golf/core`。
+依赖方向：`apps/game` → `@sunny-golf/ui`（组件库），`apps/game` → `@sunny-golf/levels` → `@sunny-golf/core`。
 
 ## 开发工具
 
 ```bash
 bun run check     # 提交前必跑：类型检查 + lint
 bun run format    # 统一格式
-bun run ci        # 完整流水线：类型检查、lint、构建、关卡校验、单测、冒烟、对照
+bun run ci        # 完整流水线：类型检查、lint、构建、关卡校验、单测、冒烟、界面布局、对照
+bun run preview   # 预览构建产物（http://127.0.0.1:4173）
 ```
 
 ## 文档

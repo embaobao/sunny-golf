@@ -14,12 +14,28 @@
 | AimGuide | `apps/game/src/aim.ts` | 方向指示线、弹道预览、落点标记 |
 | CameraController | `apps/game/src/camera.ts` | 跟随、俯视、菜单环绕、进洞环绕 |
 | InputController | `apps/game/src/input.ts` | 触摸、鼠标、键盘，多点触控保护 |
-| UIManager | `apps/game/src/ui.ts` | HUD、提示、面板、力度条 |
+| UIManager | `apps/game/src/ui/**` | HUD、提示、面板、力度条；对外接口与 1.0 一致 |
+| 界面组件 | `apps/game/src/ui/components/**` | HUD 与五个面板的原生组件，运行时创建 DOM |
+| 组件库 | `packages/ui/src/**` | 工厂函数组件、设计令牌与状态容器，不依赖 core 与 levels |
 | AudioManager | `apps/game/src/audio.ts` | Web Audio 合成音效 |
 | Game | `apps/game/src/game.ts` | 主循环、流程调度、计分 |
 | 关卡数据 | `packages/levels/src/*.json` | 三个球场包，浏览器产物只带数据、不带校验器 |
 
+## 界面层
+
+界面分三层，`UIManager` 的对外接口与 1.0 完全一致，`game.ts` 只调用它，不关心界面怎么实现。
+
+- **低频状态**（面板开关、球杆、提示、视角、音量、成绩面板数据）写进 `apps/game/src/ui/store.ts` 的 store（zustand vanilla + 按切片订阅的 `watch`）。组件用 `store.watch(选择器, 回调)` 订阅自己关心的切片，只改自己的 DOM 节点，没有虚拟 DOM，也没有重渲染。
+- **高频数值**（距洞距离每帧更新、力度与蓄力橡皮筋每次拖动更新、本洞与总计杆数）走 `apps/game/src/ui/hot.ts` 的 hot 通道。组件注册接收器后直接写节点文本、样式或属性；值没变就不碰 DOM。
+- **启动画面**保持静态 DOM（脚本加载前就要显示），由 `apps/game/src/ui/boot.ts` 直接操作，不进组件。
+
+样式全部来自 Tailwind 工具类与 `packages/ui/src/styles.css` 里的设计令牌：颜色、圆角、阴影、文字阴影、动效与字体都在那里定义，组件里不写零散的十六进制颜色。
+
+`packages/ui` 提供工厂函数组件（`createButton`、`createPanel`、`createScreen`、`createProgress` 等）与设计令牌，不引入 React / Vue / Radix 与图标库；`@sunny-golf/ui` 不依赖 `@sunny-golf/core` 与 `@sunny-golf/levels`。
+
 ## 依赖方向
+
+`apps/game` → `@sunny-golf/ui`（组件库）。
 
 `apps/game` → `@sunny-golf/levels` → `@sunny-golf/core`。
 
@@ -35,8 +51,8 @@ boot → menu → aiming → charging → ballFlying → ballRolling →（penal
 
 ## 构建
 
-`apps/game/scripts/build.ts` 用 `Bun.build` 把 `apps/game/src/main.ts` 与 three 打成一个 IIFE，再把 CSS 与 JS 内联进 `apps/game/src/index.html` 模板，产出单文件 `apps/game/dist/index.html`。产物里不允许出现外部脚本或样式引用。
+`apps/game/vite.config.ts` 用 Vite 8 把 `apps/game/src/main.ts` 与 three 打成一个包，再由 `vite-plugin-singlefile` 把 JS 与 CSS 内联进 `apps/game/index.html` 模板，产出单文件 `apps/game/dist/index.html`。产物里不允许出现外部脚本或样式引用。Tailwind CSS 4 通过 `@tailwindcss/vite` 插件接入，入口是 `apps/game/src/styles.css`。
 
 ## 类型
 
-三个包都是严格模式 TypeScript（`tsconfig.base.json`）：`strict`、`verbatimModuleSyntax`、`noUnusedLocals`、`noUnusedParameters`。类型标注只影响编译期，不改变运行时行为，浏览器产物大小与 1.0 保持一致。
+四个包都是严格模式 TypeScript（`tsconfig.base.json`）：`strict`、`verbatimModuleSyntax`、`noUnusedLocals`、`noUnusedParameters`。类型标注只影响编译期，不改变运行时行为，浏览器产物大小与 1.0 保持一致。

@@ -28,6 +28,14 @@ bun run ci      # 完整流水线
 
 只改 `packages/levels/src/*.json`，然后运行 `bun run check:levels`。校验器会先做 schema 校验，再用物理核心自动求解每一洞，不能通关的关卡不会被接受。字段说明见 [关卡制作指南](docs/level-guide.md)。
 
+## 界面
+
+- 通用组件放 `packages/ui/src`，游戏界面放 `apps/game/src/ui/components`；两者都是原生 TypeScript，不引入 React、Vue、Radix 与图标库。
+- 颜色、圆角、阴影、文字阴影、动效与字体一律用 `packages/ui/src/styles.css` 里的令牌，不在组件里写零散的十六进制颜色；间距与尺寸可以用 Tailwind 任意值。
+- 低频状态（面板、球杆、提示、成绩）写进 store 并用 `store.watch` 订阅；高频数值（距离、力度、蓄力橡皮筋、杆数）走 hot 通道直接写节点，不进 store。
+- 改完界面跑 `bun run test:ui`：它在四种视口下检查六个界面的布局，并把截图写到 `apps/game/tests/screenshots/`，要自己看一遍截图确认观感没跑偏。
+- `UIManager` 的对外接口是给 `game.ts` 用的稳定契约，不要为了组件方便去改它。
+
 ## 代码风格
 
 - 保持模块边界：`packages/core` 不得引用 DOM 或 three.js；`apps/game` 不得反向依赖 `packages/levels` 以外的工作区包。
