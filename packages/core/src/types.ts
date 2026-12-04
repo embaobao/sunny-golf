@@ -35,6 +35,33 @@ export interface Club {
   rollKeep: number;
 }
 
+/**
+ * 一杆的物理修正。
+ *   默认值 1 / 1 / 0 就是普通的一杆：不传 mods 时结果与加 mods 之前逐位相同。
+ *   预览与真实击球用同一组 mods，所以两者永远相等。
+ */
+export interface ShotMods {
+  /** 出球速度倍率（超级击球 1.25） */
+  powerScale: number;
+  /** 风的权重（超级击球 0；关掉「预览含风」时预览用 0） */
+  windScale: number;
+  /** 磁力强度：非 0 时球会被吸向洞心 */
+  magnet: number;
+}
+
+/** 道具 id */
+export type ItemId = "mulligan" | "magnet" | "scope";
+
+/** 一件道具的规则 */
+export interface ItemDef {
+  /** 界面与提示里的名字 */
+  label: string;
+  /** 兑换价（金币） */
+  cost: number;
+  /** 库存上限 */
+  max: number;
+}
+
 export type TreeType = "pine" | "round";
 
 export interface Tree {
@@ -170,9 +197,14 @@ export interface Physics {
   setCourse(course: CourseModel): void;
   place(x: number, z: number): void;
   resetToLastSafe(): void;
-  hit(yaw: number, power: number, club: Club): void;
+  /**
+   * 击球。mods 可选：不传就是普通的一杆。
+   * 传了 mods 时，本杆的风权重与磁力会一直保留到这一杆结束。
+   */
+  hit(yaw: number, power: number, club: Club, mods?: ShotMods): void;
   step(dt: number): void;
-  simulate(yaw: number, power: number, club: Club): Preview;
+  /** 预览。mods 与 hit 用同一组时，预览与真实击球的结果完全相等 */
+  simulate(yaw: number, power: number, club: Club, mods?: ShotMods): Preview;
   /**
    * 瞄准预览是否计入风：关掉时预览按零风计算。
    * 真实的击球始终受风影响，这个开关只影响 simulate()。

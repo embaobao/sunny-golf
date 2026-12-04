@@ -1,4 +1,4 @@
-import { PHYSICS, PREVIEW, SURFACES, surfaceParams } from "./config";
+import { MAGNET, PHYSICS, PREVIEW, SURFACES, surfaceParams } from "./config";
 import type {
   BallBody,
   BallMode,
@@ -9,6 +9,7 @@ import type {
   PhysicsEvent,
   PhysicsEventType,
   Preview,
+  ShotMods,
   SurfaceKey,
   SurfaceParams,
   Vec3Target,
@@ -59,6 +60,9 @@ export function createPhysics(): Physics {
   const ghost = createBody();
   // 预览用的风权重：0 表示预览忽略风（真实击球始终按 1 计算）
   let previewWindScale = 1;
+  // 本杆的修正：hit() 写入，step() 一直用到这一杆结束
+  let shotWindScale = 1;
+  let shotMagnet = 0;
   const lastSafe = { x: 0, y: 0, z: 0 }; // 上一杆的位置（罚杆后回到这里）
   // 事件对象池：events 里前 eventCount 项是尚未消费的事件；对象只增不删，稳态下零分配
   const events: PhysicsEvent[] = [];
@@ -109,16 +113,19 @@ export function createPhysics(): Physics {
     out.push(e);
   }
 
-  /** 按球杆、方向、力度给球赋初速度 */
+  /** 按球杆、方向、力度给球赋初速度；powerScale 是超级击球的速度倍率 */
   function launchInto(
     s: BallBody,
     yaw: number,
     power: number,
     club: Club,
     surfaceKey: SurfaceKey,
+    powerScale: number,
   ): void {
     const surface = surfaceParams(surfaceKey);
-    const speed = club.maxSpeed * clamp(power, 0, 1) * surface.powerFactor;
+    // powerScale 为 1 时乘上它不改变结果（×1 在 IEEE754 下是精确的），
+    // 所以默认 mods 与加 mods 之前逐位相同
+    const speed = club.maxSpeed * clamp(power, 0, 1) * surface.powerFactor * powerScale;
     const loft = club.loftDeg * DEG;
     const horiz = Math.cos(loft) * speed;
     s.vx = Math.sin(yaw) * horiz;
@@ -133,6 +140,27 @@ export function createPhysics(): Physics {
     s.landed = s.mode === "roll";
     s.rollKeep = club.rollKeep;
     s.result = "";
+  }
+
+  /**
+   * 磁力进洞：球在果岭上、离洞够近且速度够慢时，被吸向洞心。
+   * 飞行段与滚动段都生效——飞行时把水平速度往洞心拉，落地时正好落在洞杯附近。
+   * 只在 magnet 非 0 时才走这条路径，默认的一杆完全不受影响。
+   */
+  function applyMagnet(s: BallBody, strength: number, dt: number): void {
+    const c = requireCourse();
+    const h = c.hole;
+    const dx = h.x - s.x;
+    const dz = h.z - s.z;
+    const d = Math.hypot(dx, dz);
+    if (d > MAGNET.radius || d < 1e-4) return;
+    // 只在果岭上生效：球道上的球不该被吸走
+    if (c.surfaceAt(s.x, s.z) !== "green") return;
+    // 太快就吸不住：与进洞判定用同一个速度上限
+    if (Math.hypot(s.vx, s.vy, s.vz) > P.holeCaptureSpeed) return;
+    const a = (MAGNET.accel * strength * dt) / d;
+    s.vx += dx * a;
+    s.vz += dz * a;
   }
 
   /**
@@ -227,9 +255,16 @@ export function createPhysics(): Physics {
 
   /**
    * 推进一步。这是整个物理的核心：飞行 / 弹跳 / 滚动 / 落水 / 出界 / 进洞都在这里。
-   * s: 球状态；out: 事件收集器；windScale: 风的权重（0 = 无风，1 = 完整风）
+   * s: 球状态；out: 事件收集器；windScale: 风的权重（0 = 无风，1 = 完整风）；
+   * magnet: 磁力进洞的强度（0 = 不生效）
    */
-  function integrate(s: BallBody, dt: number, out: EventSink | null, windScale: number): void {
+  function integrate(
+    s: BallBody,
+    dt: number,
+    out: EventSink | null,
+    windScale: number,
+    magnet: number,
+  ): void {
     const c = requireCourse();
     s.px = s.x;
     s.py = s.y;
@@ -249,6 +284,9 @@ export function createPhysics(): Physics {
       s.vx -= rx * k;
       s.vy -= P.gravity * dt + ry * k;
       s.vz -= rz * k;
+
+      // 磁力进洞：飞行段也往洞心拉
+      if (magnet !== 0) applyMagnet(s, magnet, dt);
 
       collideTrees(s, dt, out);
 
@@ -355,6 +393,9 @@ export function createPhysics(): Physics {
         s.vz += hz * pull;
       }
 
+      // 磁力进洞：滚动段把球拉向洞心
+      if (magnet !== 0) applyMagnet(s, magnet, dt);
+
       let speed = Math.hypot(s.vx, s.vz);
       if (speed > 0) {
         const dec = (S.rollingDecel + S.rollingDrag * speed) * dt;
@@ -412,6 +453,8 @@ export function createPhysics(): Physics {
     ball.vz = 0;
     ball.mode = "rest";
     ball.result = "";
+    shotWindScale = 1;
+    shotMagnet = 0;
     clearEvents();
   }
 
@@ -428,23 +471,29 @@ export function createPhysics(): Physics {
     clearEvents();
   }
 
-  /** 击球：记录安全位置并给球赋初速度 */
-  function hit(yaw: number, power: number, club: Club): void {
+  /**
+   * 击球：记录安全位置并给球赋初速度。
+   * mods 可选：不传就是普通的一杆。传了就把风权重与磁力记到本杆上，
+   * 之后的 step() 一直按这两个值计算，直到下一杆或 place()。
+   */
+  function hit(yaw: number, power: number, club: Club, mods?: ShotMods): void {
     const c = requireCourse();
     lastSafe.x = ball.x;
     lastSafe.y = ball.y;
     lastSafe.z = ball.z;
-    launchInto(ball, yaw, power, club, c.surfaceAt(ball.x, ball.z));
+    shotWindScale = mods ? mods.windScale : 1;
+    shotMagnet = mods ? mods.magnet : 0;
+    launchInto(ball, yaw, power, club, c.surfaceAt(ball.x, ball.z), mods ? mods.powerScale : 1);
     ball.px = ball.x;
     ball.py = ball.y;
     ball.pz = ball.z;
     clearEvents();
   }
 
-  /** 推进一个固定步长：真实的球始终按完整风计算 */
+  /** 推进一个固定步长：按本杆的风权重与磁力计算 */
   function step(dt: number): void {
     if (ball.mode !== "air" && ball.mode !== "roll") return;
-    integrate(ball, dt, sink, 1);
+    integrate(ball, dt, sink, shotWindScale, shotMagnet);
   }
 
   /** 渲染插值位置：alpha ∈ [0,1) 表示当前帧落在上一步与这一步之间的位置 */
@@ -461,15 +510,18 @@ export function createPhysics(): Physics {
    * 瞄准预览：从当前球位出发，用同一套积分器把这一杆完整模拟一遍，
    * 返回轨迹采样点、首次落点、最终停球点。不会影响真实的球。
    */
-  function simulate(yaw: number, power: number, club: Club): Preview {
+  function simulate(yaw: number, power: number, club: Club, mods?: ShotMods): Preview {
     const c = requireCourse();
     const dt = P.fixedTimeStep;
     const pts = preview.points;
     const maxPoints = PREVIEW.maxPoints;
+    // 预览的风 = 「预览含风」开关 × 本杆的风权重；超级击球的风权重是 0
+    const windScale = previewWindScale * (mods ? mods.windScale : 1);
+    const magnet = mods ? mods.magnet : 0;
     ghost.x = ball.x;
     ghost.y = ball.y;
     ghost.z = ball.z;
-    launchInto(ghost, yaw, power, club, c.surfaceAt(ball.x, ball.z));
+    launchInto(ghost, yaw, power, club, c.surfaceAt(ball.x, ball.z), mods ? mods.powerScale : 1);
 
     let n = 1;
     pts[0] = ghost.x;
@@ -479,7 +531,7 @@ export function createPhysics(): Physics {
 
     const maxSteps = Math.ceil(P.maxShotTime / dt) + 4;
     for (let i = 0; i < maxSteps && (ghost.mode === "air" || ghost.mode === "roll"); i++) {
-      integrate(ghost, dt, null, previewWindScale);
+      integrate(ghost, dt, null, windScale, magnet);
       const justLanded = ghost.landed && preview.landingIndex < 0;
       if (justLanded) preview.landingIndex = n;
       const mode = modeOf(ghost);

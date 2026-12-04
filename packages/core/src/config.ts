@@ -1,4 +1,4 @@
-import type { Club, SurfaceKey, SurfaceParams, SurfaceType } from "./types";
+import type { Club, ItemDef, ItemId, SurfaceKey, SurfaceParams, SurfaceType } from "./types";
 
 /* =========================================================
  * 仿真可调参数
@@ -9,10 +9,12 @@ import type { Club, SurfaceKey, SurfaceParams, SurfaceType } from "./types";
 export const VERSION = "1.0.0";
 
 /**
- * 物理版本号：物理规则变化时递增（1.1.0 起飞行段受风影响）。
+ * 物理版本号：物理规则变化时递增
+ *   · 1.1.0 起飞行段受风影响；
+ *   · 1.2.0 起一杆可以带 mods（超级击球 / 忽略风 / 磁力进洞）。
  * 服务端重放按版本区分，避免新旧结果混用。
  */
-export const PHYSICS_VERSION = "1.1.0";
+export const PHYSICS_VERSION = "1.2.0";
 
 /* ---------- 物理 ---------- */
 export const PHYSICS = {
@@ -55,6 +57,50 @@ export const PHYSICS = {
   holeCaptureSpeed: 5.6,
   /** 洞口对慢球的"吸入"加速度 */
   holeRimPull: 7.0,
+} as const;
+
+/* ---------- 磁力进洞 ---------- */
+export const MAGNET = {
+  /** 生效半径（米）：球在果岭上且离洞不超过这个距离时受磁力 */
+  radius: 2.2,
+  /** 指向洞心的加速度 (m/s²) */
+  accel: 9,
+} as const;
+
+/* ---------- 超级击球 ---------- */
+export const SUPER = {
+  /** 出球速度倍率 */
+  powerScale: 1.25,
+  /** 风的权重：超级击球不受风影响 */
+  windScale: 0,
+} as const;
+
+/* ---------- 能量槽 ---------- */
+export const ENERGY = {
+  /** 能量槽上限（格） */
+  max: 5,
+  /** 上果岭（球从果岭外击出并停在果岭上）获得的格数 */
+  onGreen: 1,
+  /** 停球离洞不超过 nearHoleDist 米的格数 */
+  nearHole: 1,
+  /** 停球离洞多近才算「靠近洞」（米） */
+  nearHoleDist: 1.5,
+  /** 小鸟获得的格数 */
+  birdie: 2,
+  /** 老鹰获得的格数 */
+  eagle: 3,
+  /** 给一件道具充能消耗的格数 */
+  rechargeCost: 2,
+} as const;
+
+/* ---------- 道具 ---------- */
+export const ITEMS: Readonly<Record<ItemId, ItemDef>> = {
+  /** 撤销上一杆 */
+  mulligan: { label: "重打", cost: 60, max: 3 },
+  /** 下一杆被磁力吸向洞心 */
+  magnet: { label: "磁力进洞", cost: 80, max: 3 },
+  /** 标出到洞建议力度 */
+  scope: { label: "瞄准镜", cost: 40, max: 3 },
 } as const;
 
 /* ---------- 地面类型 ---------- */

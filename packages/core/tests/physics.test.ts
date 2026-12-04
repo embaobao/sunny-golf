@@ -176,3 +176,152 @@ test("关掉「预览含风」只影响预览，真实击球仍然受风影响",
   expect(p.ball.x).toBe(withWind.x);
   expect(p.ball.z).toBe(withWind.z);
 });
+
+/* ---------- 一杆的修正（mods）：超级击球 / 忽略风 / 磁力进洞 ---------- */
+
+/** 默认的 mods：1 / 1 / 0 就是普通的一杆 */
+const DEFAULT_MODS = { powerScale: 1, windScale: 1, magnet: 0 };
+
+/** 带 mods 打一杆，返回停球点 */
+function shootWith(
+  course: CourseModel,
+  club: Club,
+  power: number,
+  mods?: { powerScale: number; windScale: number; magnet: number },
+): { x: number; y: number; z: number; result: string } {
+  const p = createPhysics();
+  p.setCourse(course);
+  p.place(course.tee.x, course.tee.z);
+  const yaw = Math.atan2(course.hole.x - course.tee.x, -(course.hole.z - course.tee.z));
+  p.hit(yaw, power, club, mods);
+  settle(p);
+  return { x: p.ball.x, y: p.ball.y, z: p.ball.z, result: p.ball.result };
+}
+
+test("默认 mods 与不传 mods 逐位相同", () => {
+  const course = createModel(WIND_HOLE, 0, { wind: { x: 5, z: 0 } });
+  const p = createPhysics();
+  p.setCourse(course);
+  p.place(course.tee.x, course.tee.z);
+  const yaw = Math.atan2(course.hole.x - course.tee.x, -(course.hole.z - course.tee.z));
+
+  const a = p.simulate(yaw, 0.95, iron);
+  const ax = a.x;
+  const ay = a.y;
+  const az = a.z;
+  const b = p.simulate(yaw, 0.95, iron, DEFAULT_MODS);
+  expect(b.x).toBe(ax);
+  expect(b.y).toBe(ay);
+  expect(b.z).toBe(az);
+
+  // 真实击球也一样：默认 mods 与不传 mods 的停球点逐位相同
+  const plain = shootWith(course, iron, 0.95);
+  const withMods = shootWith(course, iron, 0.95, DEFAULT_MODS);
+  expect(withMods.x).toBe(plain.x);
+  expect(withMods.y).toBe(plain.y);
+  expect(withMods.z).toBe(plain.z);
+});
+
+test("默认 mods 下物理结果与加 mods 之前逐位相同", () => {
+  const course = createModel(WIND_HOLE, 0);
+  const p = createPhysics();
+  p.setCourse(course);
+  p.place(course.tee.x, course.tee.z);
+  const yaw = Math.atan2(course.hole.x - course.tee.x, -(course.hole.z - course.tee.z));
+  p.hit(yaw, 0.8, driver, DEFAULT_MODS);
+  settle(p);
+  // 这两个数字来自加入 mods 之前：默认 mods 不得改变任何一个比特
+  expect(p.ball.x).toBe(0.25565266880555776);
+  expect(p.ball.z).toBe(-52.94201167215837);
+});
+
+test("超级击球比普通击球远，而且不受风影响", () => {
+  const windy = createModel(WIND_HOLE, 0, { wind: { x: 5, z: 0 } });
+  const calm = createModel(WIND_HOLE, 0);
+  const normal = shootWith(windy, iron, 0.9);
+  const superShot = shootWith(windy, iron, 0.9, {
+    powerScale: 1.25,
+    windScale: 0,
+    magnet: 0,
+  });
+  // 更远：停球点离发球台更远
+  const normalDist = Math.hypot(normal.x, normal.z);
+  const superDist = Math.hypot(superShot.x, superShot.z);
+  expect(superDist).toBeGreaterThan(normalDist + 5);
+  // 不受风影响：超级击球在有风与无风的球场里结果逐位相同
+  const superCalm = shootWith(calm, iron, 0.9, {
+    powerScale: 1.25,
+    windScale: 0,
+    magnet: 0,
+  });
+  expect(superShot.x).toBe(superCalm.x);
+  expect(superShot.z).toBe(superCalm.z);
+});
+
+test("磁力把 2 m 内的慢球吸进洞", () => {
+  const course = createModel(FLAT_HOLE, 0);
+  const h = course.hole;
+  // 从洞西侧 1.6 m 处轻轻推出去：没有磁力时球停在洞外
+  const bx = h.x - 1.6;
+  const bz = h.z;
+
+  const plain = createPhysics();
+  plain.setCourse(course);
+  plain.place(bx, bz);
+  plain.hit(Math.atan2(h.x - bx, -(h.z - bz)), 0.06, putter);
+  settle(plain);
+  expect(plain.ball.result).toBe("stopped");
+  expect(Math.hypot(h.x - plain.ball.x, h.z - plain.ball.z)).toBeGreaterThan(0.6);
+
+  // 带上磁力：同一杆被吸进洞
+  const magnet = createPhysics();
+  magnet.setCourse(course);
+  magnet.place(bx, bz);
+  magnet.hit(Math.atan2(h.x - bx, -(h.z - bz)), 0.06, putter, {
+    powerScale: 1,
+    windScale: 1,
+    magnet: 1,
+  });
+  settle(magnet);
+  expect(magnet.ball.result).toBe("holed");
+});
+
+test("磁力只在果岭上生效：球道上的球不会被吸走", () => {
+  const course = createModel(FLAT_HOLE, 0);
+  const h = course.hole;
+  // 果岭半径是 9 m，这里放到球道上（离洞 12 m，超出磁力半径）
+  const bx = h.x + 12;
+  const bz = h.z;
+  expect(course.surfaceAt(bx, bz)).not.toBe("green");
+
+  const p = createPhysics();
+  p.setCourse(course);
+  p.place(bx, bz);
+  p.hit(Math.atan2(h.x - bx, -(h.z - bz)), 0.4, putter, {
+    powerScale: 1,
+    windScale: 1,
+    magnet: 1,
+  });
+  settle(p);
+  expect(p.ball.result).toBe("stopped");
+  expect(Math.hypot(h.x - p.ball.x, h.z - p.ball.z)).toBeGreaterThan(2.2);
+});
+
+test("三个 mods 同时开启时，预览仍与真实击球完全相等", () => {
+  const course = createModel(WIND_HOLE, 0, { wind: { x: 4, z: -2 } });
+  const p = createPhysics();
+  p.setCourse(course);
+  p.place(course.tee.x, course.tee.z);
+  const yaw = Math.atan2(course.hole.x - course.tee.x, -(course.hole.z - course.tee.z));
+  const mods = { powerScale: 1.25, windScale: 0, magnet: 1 };
+
+  const pv = p.simulate(yaw, 0.9, iron, mods);
+  const px = pv.x;
+  const py = pv.y;
+  const pz = pv.z;
+  p.hit(yaw, 0.9, iron, mods);
+  settle(p);
+  expect(p.ball.x).toBe(px);
+  expect(p.ball.y).toBe(py);
+  expect(p.ball.z).toBe(pz);
+});

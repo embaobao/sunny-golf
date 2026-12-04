@@ -1,4 +1,5 @@
-import { REWARD } from "./config";
+import { ENERGY, ITEMS, REWARD } from "./config";
+import type { ItemId } from "./types";
 
 /* =========================================================
  * 奖励与存档的纯规则
@@ -137,6 +138,77 @@ export interface HoleOutcome {
   totalStars: number;
   /** 档案里的金币总数 */
   totalCoins: number;
+}
+
+/* =========================================================
+ * 能量槽与道具的纯规则
+ *     能量怎么来、能不能兑换、能不能充能，都在这里算；
+ *     界面只负责显示与调用。
+ * ========================================================= */
+
+/**
+ * 一杆停球后能拿到的能量。
+ *   · 上果岭：这一杆是从果岭外击出、停在果岭上的；
+ *   · 靠近洞：停球离洞不超过 ENERGY.nearHoleDist 米。
+ * 两条可以同时成立（比如直接切上果岭又停在洞边），所以这里是相加。
+ */
+export function shotEnergy(onGreen: boolean, distToHole: number): number {
+  let n = 0;
+  if (onGreen) n += ENERGY.onGreen;
+  if (distToHole <= ENERGY.nearHoleDist) n += ENERGY.nearHole;
+  return n;
+}
+
+/**
+ * 一洞结束时按成绩拿到的能量。
+ *   · 一杆进洞：直接充满；
+ *   · 老鹰：+3；小鸟：+2；标准杆与更差：0。
+ */
+export function holeEnergy(strokes: number, par: number, holed: boolean): number {
+  if (!holed) return 0;
+  if (strokes === 1) return ENERGY.max;
+  if (strokes <= par - 2) return ENERGY.eagle;
+  if (strokes === par - 1) return ENERGY.birdie;
+  return 0;
+}
+
+/** 把能量加进档案（封顶 ENERGY.max），返回实际增加的格数 */
+export function addEnergy(p: Profile, amount: number): number {
+  const before = p.energy;
+  const add = Math.max(0, Math.floor(amount));
+  p.energy = Math.min(ENERGY.max, p.energy + add);
+  return p.energy - before;
+}
+
+/** 兑换一件道具：扣金币、加库存。金币不够或库存已满时返回 false */
+export function buyItem(p: Profile, id: ItemId): boolean {
+  const def = ITEMS[id];
+  if (p.items[id] >= def.max) return false;
+  if (p.coins < def.cost) return false;
+  p.coins -= def.cost;
+  p.items[id] += 1;
+  return true;
+}
+
+/**
+ * 给一件道具充能：消耗 ENERGY.rechargeCost 格能量换 1 个库存。
+ * 能量不够或库存已满时返回 false。
+ */
+export function rechargeItem(p: Profile, id: ItemId): boolean {
+  const def = ITEMS[id];
+  if (p.items[id] >= def.max) return false;
+  if (p.energy < ENERGY.rechargeCost) return false;
+  p.energy -= ENERGY.rechargeCost;
+  p.items[id] += 1;
+  return true;
+}
+
+/** 用掉一个道具：库存 -1，并计入使用次数。没有库存时返回 false */
+export function useItem(p: Profile, id: ItemId): boolean {
+  if (p.items[id] <= 0) return false;
+  p.items[id] -= 1;
+  p.stats.itemsUsed += 1;
+  return true;
 }
 
 /** 档案里每个洞的记录键 */
