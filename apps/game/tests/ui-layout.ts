@@ -136,6 +136,10 @@ function audit(page: Page, viewport: string, state: string): Promise<string[]> {
         const hint = inViewport(q('[data-slot="hint"]'), "提示");
         const power = inViewport(q('[data-slot="power-card"]'), "力度条");
         const clubs = inViewport(q('[data-slot="club-bar"]'), "球杆栏");
+        // 能量槽与道具栏（M3d）
+        const itemBar = inViewport(q('[data-slot="item-bar"]'), "道具栏");
+        const energyGauge = inViewport(q('[data-slot="energy-gauge"]'), "能量槽");
+        const superButton = inViewport(q('[data-slot="super-button"]'), "超级击球按钮");
         noOverlap(holeCard, actions, "信息卡与操作按钮");
         noOverlap(holeCard, clubs, "信息卡与球杆栏");
         noOverlap(windPill, holeCard, "风向标与信息卡");
@@ -148,6 +152,25 @@ function audit(page: Page, viewport: string, state: string): Promise<string[]> {
         noOverlap(hint, power, "提示与力度条");
         noOverlap(hint, clubs, "提示与球杆栏");
         noOverlap(power, clubs, "力度条与球杆栏");
+        noOverlap(itemBar, holeCard, "道具栏与信息卡");
+        noOverlap(itemBar, windPill, "道具栏与风向标");
+        noOverlap(itemBar, coinPill, "道具栏与金币计数");
+        noOverlap(itemBar, actions, "道具栏与操作按钮");
+        noOverlap(itemBar, hint, "道具栏与提示");
+        noOverlap(itemBar, power, "道具栏与力度条");
+        noOverlap(itemBar, clubs, "道具栏与球杆栏");
+        noOverlap(energyGauge, superButton, "能量槽与超级击球按钮");
+        touchTarget(q('[data-slot="super-button"]'), "超级击球按钮");
+        const itemButtons = qa('[data-slot="item-button"]');
+        itemButtons.forEach((el, i) => {
+          inViewport(el, `道具按钮 ${i}`);
+          touchTarget(el, `道具按钮 ${i}`);
+        });
+        for (let i = 0; i < itemButtons.length; i++) {
+          for (let j = i + 1; j < itemButtons.length; j++) {
+            noOverlap(rectOf(itemButtons[i]), rectOf(itemButtons[j]), `道具按钮 ${i} 与 ${j}`);
+          }
+        }
         qa('[data-slot="icon-button"]').forEach((el, i) => {
           inViewport(el, `图标按钮 ${i}`);
           touchTarget(el, `图标按钮 ${i}`);
@@ -171,6 +194,10 @@ function audit(page: Page, viewport: string, state: string): Promise<string[]> {
 
       if (state === "summary") {
         inViewport(q('[data-slot="round-totals"]'), "本轮统计");
+      }
+
+      if (state === "pause") {
+        inViewport(q('[data-slot="items-section"]'), "道具区");
       }
 
       if (state === "pause" || state === "hole" || state === "summary") {

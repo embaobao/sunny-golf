@@ -62,6 +62,23 @@ const menuAnimals = await page.evaluate(() => {
 expect(menuAnimals.visible === false, "开始界面不应显示动物");
 expect(menuAnimals.total > 0, "第 1 洞应该已经生成了动物");
 
+/* ---------- 菜单状态：道具栏、能量格与超级击球按钮都不出现 ---------- */
+const menuGear = await page.evaluate(() => {
+  const bar = document.querySelector('[data-slot="item-bar"]');
+  const hud = document.querySelector('[data-slot="hud"]');
+  return {
+    hudOn: hud?.getAttribute("data-on") ?? null,
+    hudOpacity: hud ? getComputedStyle(hud).opacity : null,
+    barInDom: !!bar,
+    barOpacity: bar ? getComputedStyle(bar).opacity : null,
+  };
+});
+expect(menuGear.hudOn === "false", "菜单里 HUD 应隐藏");
+expect(
+  menuGear.hudOpacity === "0",
+  "菜单里 HUD 应完全透明，道具栏与能量格都不出现，实际 opacity=" + menuGear.hudOpacity,
+);
+
 await page.getByRole("button", { name: "开始挥杆" }).click();
 await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "aiming", null, {
   timeout: 15000,
@@ -685,6 +702,219 @@ expect(
   "动物受惊不应改变球路 " + JSON.stringify(physics),
 );
 expect(physics.a.strokes === physics.b.strokes, "动物受惊不应改变杆数");
+
+/* ---------- 能量槽与道具（M3d） ---------- */
+const gear = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  d.freeze(true);
+  d.loadHole(0);
+  G.GameState.force("aiming");
+  d.beginTurn();
+  const btn = document.querySelector<HTMLButtonElement>('[data-slot="super-button"]');
+  const cells = document.querySelectorAll('[data-slot="energy-cell"]');
+
+  // 能量不足：超级击球按钮应禁用
+  d.items.setEnergy(0);
+  const empty = {
+    energy: d.items.energy(),
+    disabled: btn?.hasAttribute("disabled") ?? null,
+    litCells: document.querySelectorAll('[data-slot="energy-cell"][data-on="true"]').length,
+  };
+
+  // 能量满 5 格：按钮可点，能量格全亮
+  d.items.setEnergy(5);
+  const full = {
+    energy: d.items.energy(),
+    disabled: btn?.hasAttribute("disabled") ?? null,
+    litCells: document.querySelectorAll('[data-slot="energy-cell"][data-on="true"]').length,
+    totalCells: cells.length,
+  };
+
+  // 点一下进入待发，再点取消
+  btn?.click();
+  const armed = d.items.superArmed();
+  btn?.click();
+  const cancelled = d.items.superArmed();
+  btn?.click();
+
+  // 打一杆：击球瞬间能量清零
+  d.aimStart(320, 500);
+  d.aimMove(320, 500 + G.InputController.maxPullPx() * 0.7);
+  d.aimEnd();
+  d.advance(4, 1 / 60);
+  const afterHit = {
+    energy: d.items.energy(),
+    armed: d.items.superArmed(),
+    strokes: G.Game.getSnapshot().strokes,
+  };
+  return { empty, full, armed, cancelled, afterHit };
+});
+expect(gear.empty.energy === 0, "能量应被清零，实际 " + gear.empty.energy);
+expect(gear.empty.disabled === true, "能量不足时超级击球按钮应禁用");
+expect(gear.empty.litCells === 0, "能量为 0 时不应有亮起的能量格");
+expect(gear.full.energy === 5, "能量应为 5，实际 " + gear.full.energy);
+expect(gear.full.disabled === false, "能量满 5 格时超级击球按钮应可点");
+expect(gear.full.totalCells === 5, "能量槽应有 5 格，实际 " + gear.full.totalCells);
+expect(gear.full.litCells === 5, "能量满格时 5 格都应亮起，实际 " + gear.full.litCells);
+expect(gear.armed === true, "点超级击球后应进入待发状态");
+expect(gear.cancelled === false, "再点一次应取消待发状态");
+expect(gear.afterHit.energy === 0, "击球后能量应清零，实际 " + gear.afterHit.energy);
+expect(gear.afterHit.armed === false, "击球后待发状态应清除");
+
+/* ---------- 兑换与充能：金币减少、库存增加 ---------- */
+const trade = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  d.items.grantCoins(300);
+  const beforeBuy = { coins: G.Game.getSnapshot().coins, stock: d.items.stock("magnet") };
+  d.items.buy("magnet");
+  const afterBuy = { coins: G.Game.getSnapshot().coins, stock: d.items.stock("magnet") };
+  // 充能：消耗 2 格能量换 1 个库存
+  d.items.setEnergy(4);
+  const beforeCharge = { energy: d.items.energy(), stock: d.items.stock("scope") };
+  d.items.recharge("scope");
+  const afterCharge = { energy: d.items.energy(), stock: d.items.stock("scope") };
+  return { beforeBuy, afterBuy, beforeCharge, afterCharge };
+});
+expect(
+  trade.afterBuy.coins === trade.beforeBuy.coins - 80,
+  "兑换磁力进洞后金币应减少 80，实际 " + JSON.stringify(trade),
+);
+expect(
+  trade.afterBuy.stock === trade.beforeBuy.stock + 1,
+  "兑换后磁力进洞库存应 +1，实际 " + JSON.stringify(trade),
+);
+expect(trade.afterCharge.energy === 2, "充能后能量应剩 2 格，实际 " + trade.afterCharge.energy);
+expect(
+  trade.afterCharge.stock === trade.beforeCharge.stock + 1,
+  "充能后瞄准镜库存应 +1，实际 " + JSON.stringify(trade),
+);
+
+/* ---------- 重打：球回到上一杆位置，杆数减 1 ---------- */
+const mulligan = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  d.freeze(true);
+  d.loadHole(0);
+  G.GameState.force("aiming");
+  d.beginTurn();
+  const tee = { x: G.Game.getSnapshot().ball.x, z: G.Game.getSnapshot().ball.z };
+  d.aimStart(320, 500);
+  d.aimMove(320, 500 + G.InputController.maxPullPx() * 0.7);
+  d.aimEnd();
+  d.advance(600, 1 / 60);
+  const after = G.Game.getSnapshot();
+  const moved = Math.hypot(after.ball.x - tee.x, after.ball.z - tee.z);
+  d.items.grantItem("mulligan", 1);
+  d.items.use("mulligan");
+  const back = G.Game.getSnapshot();
+  return {
+    moved: moved,
+    strokesBefore: after.strokes,
+    strokesAfter: back.strokes,
+    backToTee: Math.hypot(back.ball.x - tee.x, back.ball.z - tee.z),
+    stock: d.items.stock("mulligan"),
+  };
+});
+expect(mulligan.moved > 1, "球应该已经打出去了，实际位移 " + mulligan.moved);
+expect(
+  mulligan.strokesAfter === mulligan.strokesBefore - 1,
+  "重打后杆数应减 1，实际 " + mulligan.strokesBefore + " → " + mulligan.strokesAfter,
+);
+expect(mulligan.backToTee < 0.01, "重打后球应回到上一杆的位置，偏差 " + mulligan.backToTee);
+expect(mulligan.stock === 0, "重打后道具库存应减少 1，实际 " + mulligan.stock);
+
+/* ---------- 磁力进洞：洞边的慢球被吸进洞 ---------- */
+const magnet = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  const putt = (useMagnet: boolean) => {
+    d.freeze(true);
+    d.loadHole(0);
+    G.GameState.force("aiming");
+    d.beginTurn();
+    const c = d.course;
+    const h = c.hole;
+    const b = G.BallPhysics.ball;
+    // 把球放到洞西侧 1.2 m 处
+    b.x = b.px = h.x - 1.2;
+    b.z = b.pz = h.z;
+    b.y = b.py = c.heightAt(b.x, b.z) + G.Config.PHYSICS.ballRadius;
+    b.vx = 0;
+    b.vy = 0;
+    b.vz = 0;
+    b.mode = "rest";
+    b.result = "";
+    if (useMagnet) {
+      d.items.grantItem("magnet", 1);
+      d.items.use("magnet");
+    }
+    d.selectClub("putter");
+    d.aimStart(320, 500);
+    d.aimMove(320, 500 + G.InputController.maxPullPx() * 0.09);
+    d.aimEnd();
+    d.advance(4, 1 / 60);
+    let n = 0;
+    while ((G.BallPhysics.ball.mode === "roll" || G.BallPhysics.ball.mode === "air") && n < 900) {
+      d.advance(1, 1 / 60);
+      n++;
+    }
+    return {
+      armed: d.items.magnetArmed(),
+      result: G.BallPhysics.ball.result,
+      dist: Math.hypot(h.x - G.BallPhysics.ball.x, h.z - G.BallPhysics.ball.z),
+    };
+  };
+  const plain = putt(false);
+  const withMagnet = putt(true);
+  return { plain, withMagnet };
+});
+expect(magnet.plain.result === "stopped", "没有磁力时球应该停在洞外，实际 " + magnet.plain.result);
+expect(magnet.plain.dist > 0.5, "没有磁力时球应停在洞外，实际距离 " + magnet.plain.dist);
+expect(
+  magnet.withMagnet.result === "holed",
+  "有磁力时球应被吸进洞，实际 " + magnet.withMagnet.result,
+);
+
+/* ---------- 瞄准镜：给出到洞建议力度 ---------- */
+const scope = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  d.freeze(true);
+  d.loadHole(0);
+  G.GameState.force("aiming");
+  d.beginTurn();
+  d.items.grantItem("scope", 1);
+  const stockBefore = d.items.stock("scope");
+  d.items.use("scope");
+  d.advance(6, 1 / 60);
+  const mark = document.querySelector('[data-slot="scope-mark"]');
+  return {
+    on: d.items.scopeOn(),
+    power: d.items.scopePower(),
+    stock: d.items.stock("scope"),
+    stockBefore: stockBefore,
+    markOn: mark?.getAttribute("data-on") ?? null,
+    markTransform: mark?.getAttribute("transform") ?? null,
+    litButton:
+      document
+        .querySelector('[data-slot="item-button"][data-item="scope"]')
+        ?.getAttribute("data-on") ?? null,
+  };
+});
+expect(scope.on === true, "瞄准镜应激活");
+expect(scope.power > 0 && scope.power <= 1, "瞄准镜应给出 0..1 的建议力度，实际 " + scope.power);
+expect(
+  scope.stock === scope.stockBefore - 1,
+  "激活瞄准镜后库存应减少 1，实际 " + scope.stockBefore + " → " + scope.stock,
+);
+expect(scope.markOn === "true", "刻度环上应标出建议力度");
+expect(
+  (scope.markTransform ?? "").includes("rotate("),
+  "建议力度标记应带旋转角，实际 " + scope.markTransform,
+);
+expect(scope.litButton === "true", "瞄准镜按钮点亮表示已激活");
 await browser.close();
 if (problems.length) {
   console.error(problems.join("\n"));
