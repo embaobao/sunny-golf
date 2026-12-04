@@ -1,7 +1,10 @@
+import { Confetti } from "./confetti";
+import { Effects } from "./effects";
 import { Perf } from "./perf";
 import {
   type AutoQuality,
   createAutoQuality,
+  findStep,
   initialLevel,
   parseOverrides,
   QUALITY_LADDER,
@@ -10,7 +13,10 @@ import {
   type QualityStep,
 } from "./perf-core";
 import { SceneManager } from "./scene";
+import { SpeedLines } from "./speed-lines";
+import { Trail } from "./trail";
 import { UIManager } from "./ui";
+import { Wind } from "./wind";
 
 /* =========================================================
  * Quality —— 画质档位的接线
@@ -37,6 +43,12 @@ export const Quality = (() => {
 
   function apply(): void {
     SceneManager.setQuality(step.post, step.scale);
+    // 特效预算：粒子、速度线、风粒子、彩带都按它缩放
+    Effects.setBudget(step.fx);
+    Trail.setBudget(step.fx);
+    SpeedLines.setBudget(step.fx);
+    Confetti.setBudget(step.fx);
+    Wind.setBudget(step.fx);
   }
 
   function describe(target: QualityStep): string {
@@ -48,7 +60,8 @@ export const Quality = (() => {
   function init(): void {
     overrides = parseOverrides(window.location.search);
     if (overrides.post !== undefined || overrides.scale !== undefined) {
-      step = { post: overrides.post ?? "off", scale: overrides.scale ?? 1 };
+      // 地址栏覆盖：沿用档位链里对应的特效预算
+      step = findStep(overrides.post ?? "off", overrides.scale ?? 1);
     } else {
       const level = initialLevel(detectEnv());
       step = QUALITY_LADDER[level];
@@ -78,6 +91,10 @@ export const Quality = (() => {
     },
     get auto(): boolean {
       return auto !== null && !auto.locked;
+    },
+    /** 当前档位的特效预算（0..1） */
+    get fx(): number {
+      return step.fx;
     },
     get overrides(): QualityOverrides {
       return overrides;

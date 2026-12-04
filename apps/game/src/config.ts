@@ -121,6 +121,53 @@ export const Config = {
     slowmoDist: 1.5,
     slowmoSpeedMin: 0.05,
     slowmoSpeedMax: 5,
+    /* 风：固定风向（度，0 = -Z，增大向右转）与风速（米/秒），带轻微阵风起伏 */
+    windAngle: 38,
+    windSpeed: 2.2,
+    windGust: 0.35,
+    /* 特效常量：拖尾 / 速度线 / 彩带 / 风粒子 */
+    fx: {
+      trail: {
+        samples: 36, // 环形缓冲的采样点数
+        minDist: 0.3, // 距上一个采样点超过这个距离才记新点（米）
+        minInterval: 0.05, // 或者距上次采样超过这个时间才记新点（秒）
+        life: 0.5, // 采样点的寿命（秒）
+        headWidth: 0.2, // 头部丝带的宽度（米），尾端为 0
+      },
+      speedLines: {
+        count: 18,
+        speedMin: 10, // 低于这个速度不显示（米/秒）
+        speedMax: 22, // 到这个速度完全显示（米/秒）
+        near: 8, // 生成点离球的前向距离下限（米）
+        far: 14, // 生成点离球的前向距离上限（米）
+        radiusMin: 0.8, // 生成圆柱的半径下限（米）
+        radiusMax: 2.6, // 生成圆柱的半径上限（米）
+        lengthMin: 2, // 线条长度下限（米）
+        lengthMax: 5, // 线条长度上限（米）
+        opacity: 0.35, // 整体不透明度上限
+        width: 0.16, // 线条宽度（米）
+        respawn: 6, // 球越过线条多少米后重新生成（米）
+      },
+      confetti: {
+        count: 140,
+        speedMin: 5, // 向上喷出的初速下限（米/秒）
+        speedMax: 9,
+        spread: 2.5, // 水平散布半径（米）
+        gravity: 6,
+        drag: 1.4,
+        lifeMin: 2.2, // 寿命下限（秒）
+        lifeMax: 3.2,
+        size: 0.16, // 单片彩带的大小（米）
+      },
+      wind: {
+        count: 60,
+        boxX: 40, // 风粒子盒子的尺寸（米）
+        boxY: 12,
+        boxZ: 40,
+        size: 0.14, // 粒子的世界尺寸（米）
+        alpha: 0.5, // 粒子的基础不透明度
+      },
+    },
   },
 
   /* ---------- 渲染 ---------- */

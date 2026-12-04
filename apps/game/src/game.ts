@@ -3,6 +3,7 @@ import {
   type Club,
   clamp,
   DEG,
+  damp,
   lerp,
   type PhysicsEvent,
   type SurfaceKey,
@@ -15,18 +16,22 @@ import { AudioManager } from "./audio";
 import { BallPhysics } from "./ball-physics";
 import { type CameraContext, CameraController } from "./camera";
 import { type ClubContext, ClubModel } from "./club";
+import { Confetti } from "./confetti";
 import { Config } from "./config";
 import { CourseBuilder, type GameCourse } from "./course/index";
 import { type BurstOptions, Effects } from "./effects";
-import { hitStopDuration, traumaForHit } from "./feel-core";
+import { hitStopDuration, slowmoTarget, traumaForHit } from "./feel-core";
 import { Haptics } from "./haptics";
 import { InputController } from "./input";
 import { Perf } from "./perf";
 import { Quality } from "./quality";
 import { SceneManager } from "./scene";
 import { applySettings, type GameSettings, loadSettings, saveSettings } from "./settings";
+import { SpeedLines } from "./speed-lines";
 import { GameState, type GameStateName } from "./state";
+import { Trail } from "./trail";
 import { type AimOverlayData, byId, UIManager } from "./ui";
+import { Wind } from "./wind";
 
 /* =========================================================
  * 13. Game —— 主循环与流程调度
@@ -137,6 +142,7 @@ export const Game = (() => {
   let hudTick = 0;
   let hitStop = 0; // 命中停顿剩余时间（秒）：> 0 时世界冻结
   let timeScale = 1; // 时间缩放：慢动作时 < 1
+  let slowmoBudget = 0; // 本杆剩余的慢动作预算（真实秒）
   let swingPhase = 0; // 0 无 / 1 下挥中
   let swingFrames = 0; // 下挥已经过的帧数（至少渲染 2 帧才击球）
   let followPending = false; // 已击球：命中停顿结束后才进入随挥
@@ -253,7 +259,7 @@ export const Game = (() => {
     tree: [0x3f9c40, 0x6cc24a, 0x2f8f52],
     sand: [0xf3dfa2, 0xe6c98a, 0xfff0c4],
     green: [0x8fe262, 0x6fcf55],
-    rough: [0x3f9c40, 0x2d7c3a],
+    rough: [0x3f9c40, 0x2d7c3a, 0x6b5334],
     fairway: [0x63c44b, 0x4aab42],
     water: [0xffffff, 0xbfe9ff, 0x6fc8ff],
     ob: [0xff5a4a, 0xffffff],
@@ -291,6 +297,7 @@ export const Game = (() => {
     o.gravity = 5;
     o.drag = 0.6;
     o.radius = 0;
+    o.soft = 0;
     Effects.burst(o);
   }
 
@@ -309,6 +316,7 @@ export const Game = (() => {
     o.gravity = 6;
     o.drag = 0.6;
     o.radius = 0;
+    o.soft = 0;
     Effects.burst(o);
   }
 
@@ -324,47 +332,65 @@ export const Game = (() => {
     o.y = y;
     o.z = z;
     if (surface === "sand") {
+      /* 沙坑：大而柔的沙尘团（柔度 1），低重力、高阻力、寿命 0.9–1.3 秒 */
       o.count = 14 + Math.round(strength * 16);
       o.colors = COLORS.sand;
       o.speed = 2.2 + strength * 2.5;
       o.up = 3 + strength * 3;
       o.spread = 0.9;
-      o.size = 0.2;
-      o.life = 0.75;
-      o.gravity = 12;
-      o.drag = 0.6;
-      o.radius = 0;
+      o.size = 0.3;
+      o.life = 1.1;
+      o.gravity = 6;
+      o.drag = 1.6;
+      o.radius = 0.3;
+      o.soft = 1;
     } else {
+      /* 草屑：清晰的小颗粒（柔度 0），数量与速度成正比，寿命短 */
       o.count = 6 + Math.round(strength * 10);
       o.colors =
         surface === "green" ? COLORS.green : surface === "rough" ? COLORS.rough : COLORS.fairway;
       o.speed = 1.6 + strength * 2.5;
       o.up = 2 + strength * 2.5;
       o.spread = 0.8;
-      o.size = 0.16;
+      o.size = 0.12;
       o.life = 0.6;
       o.gravity = 11;
       o.drag = 0.6;
       o.radius = 0;
+      o.soft = 0;
     }
     Effects.burst(o);
   }
 
   function burstWater(x: number, y: number, z: number): void {
     const o = burstOpts;
+    /* 水柱：柔度 0.6 的大团 */
     o.x = x;
     o.y = y;
     o.z = z;
-    o.count = 46;
+    o.count = 24;
     o.colors = COLORS.water;
-    o.speed = 3.4;
-    o.up = 7.5;
-    o.spread = 0.75;
-    o.size = 0.26;
-    o.life = 1.0;
+    o.speed = 2.4;
+    o.up = 8;
+    o.spread = 0.55;
+    o.size = 0.34;
+    o.life = 0.95;
     o.gravity = 13;
     o.drag = 0.6;
-    o.radius = 0.5;
+    o.radius = 0.4;
+    o.soft = 0.6;
+    Effects.burst(o);
+    /* 水珠：更小、更清晰的颗粒 */
+    o.count = 26;
+    o.speed = 3.6;
+    o.up = 4.5;
+    o.spread = 0.9;
+    o.size = 0.16;
+    o.life = 0.8;
+    o.gravity = 13;
+    o.drag = 0.7;
+    o.radius = 0.6;
+    o.soft = 0.25;
     Effects.burst(o);
   }
 
@@ -383,6 +409,7 @@ export const Game = (() => {
     o.gravity = 9;
     o.drag = 0.6;
     o.radius = 0;
+    o.soft = 0;
     Effects.burst(o);
   }
 
@@ -401,6 +428,7 @@ export const Game = (() => {
     o.gravity = 9;
     o.drag = 0.9;
     o.radius = 0.6;
+    o.soft = 0;
     Effects.burst(o);
   }
 
@@ -434,6 +462,10 @@ export const Game = (() => {
     SceneManager.init(canvas);
     Effects.init(SceneManager.scene);
     Effects.resize(SceneManager.renderer.domElement.height, SceneManager.camera.fov);
+    Trail.init(SceneManager.scene);
+    SpeedLines.init(SceneManager.scene);
+    Confetti.init(SceneManager.scene);
+    Wind.init(SceneManager.scene);
     AimGuide.init(SceneManager.scene);
     CameraController.init(SceneManager.camera);
     ClubModel.init(SceneManager.scene);
@@ -541,6 +573,8 @@ export const Game = (() => {
   function update(dt: number): void {
     const realDt = dt;
     if (hitStop > 0) hitStop = Math.max(0, hitStop - realDt);
+    // 慢动作：按真实时间平滑（只缩放 simDt，物理步长不变）
+    updateTimeScale(realDt);
     const simDt = hitStop > 0 ? 0 : realDt * timeScale;
     // 停顿结束的这一帧：球杆从接触姿态进入随挥
     if (hitStop === 0 && followPending) {
@@ -613,9 +647,60 @@ export const Game = (() => {
     AimGuide.update(simDt, time, clamp(CameraController.heightAboveFocus / 45, 1, 5));
 
     Effects.update(simDt, realDt, SceneManager.camera, SceneManager.renderer.domElement.height);
+    updateDynamicEffects(simDt);
     course.update(simDt, time);
     SceneManager.update(simDt);
     if (hudTick++ % 4 === 0) UIManager.setDistance(BallPhysics.distanceToHole());
+  }
+
+  /**
+   * 慢动作：目标倍率由 slowmoTarget 决定，按真实时间平滑。
+   *   · 只缩放 simDt，物理步长仍是 1/120 秒，所以结果与帧率、缩放无关；
+   *   · 每杆最多 2.4 秒真实时间，预算在 hit() 里重置；
+   *   · 进洞（holed 事件）立即回到 1。
+   */
+  function updateTimeScale(realDt: number): void {
+    let target = 1;
+    if (slowmoBudget > 0 && GameState.isAny(MOVING)) {
+      const b = BallPhysics.ball;
+      const dist = BallPhysics.distanceToHole();
+      if (dist < Config.FEEL.slowmoDist) {
+        const speed = Math.hypot(b.vx, b.vz);
+        const onGreen = course.surfaceAt(b.x, b.z) === "green";
+        target = slowmoTarget(dist, speed, onGreen, slowmoBudget);
+      }
+    }
+    if (target < 1) slowmoBudget = Math.max(0, slowmoBudget - realDt);
+    timeScale = damp(timeScale, target, Config.FEEL.slowmoLambda, realDt);
+  }
+
+  /** 动态效果：飞行拖尾、速度线、彩带与风粒子（都走游戏时间） */
+  function updateDynamicEffects(simDt: number): void {
+    const b = BallPhysics.ball;
+    const airborne = b.mode === "air";
+    Trail.update(simDt, SceneManager.camera, ballPos.x, ballPos.y, ballPos.z, airborne);
+    SpeedLines.update(
+      simDt,
+      SceneManager.camera,
+      ballPos.x,
+      ballPos.y,
+      ballPos.z,
+      b.vx,
+      b.vy,
+      b.vz,
+      airborne,
+    );
+    Confetti.update(simDt);
+    // 风粒子只在对局状态显示：菜单画面必须逐像素不变
+    Wind.setPlaying(isPlaying());
+    Wind.update(
+      simDt,
+      SceneManager.camera,
+      SceneManager.renderer.domElement.height,
+      ballPos.x,
+      ballPos.y,
+      ballPos.z,
+    );
   }
 
   /* ---------- 球的表现：位置、滚动旋转、贴地阴影 ---------- */
@@ -696,6 +781,13 @@ export const Game = (() => {
     swingPhase = 0;
     followPending = false;
     ClubModel.reset();
+    // 清空动态特效：切洞后不能留着上一洞的拖尾、速度线、彩带与风粒子
+    timeScale = 1;
+    slowmoBudget = 0;
+    Trail.clear();
+    SpeedLines.clear();
+    Confetti.clear();
+    Wind.clear();
 
     if (courseReady) course.dispose();
     course = CourseBuilder.build(HOLES[index], index);
@@ -956,6 +1048,10 @@ export const Game = (() => {
     BallPhysics.hit(aim.yaw, aim.power, club);
     accumulator = 0;
     AimGuide.hide();
+    // 每杆重置：慢动作预算与上一杆留下的拖尾、速度线
+    slowmoBudget = Config.FEEL.slowmoMaxSeconds;
+    Trail.clear();
+    SpeedLines.clear();
 
     const lofted = club.loftDeg > 0;
     AudioManager.play(lofted ? "hit" : "putt", aim.power);
@@ -1063,8 +1159,10 @@ export const Game = (() => {
       Haptics.play("water");
       const y = course.waterLevel + 0.1;
       burstWater(b.x, y, b.z);
+      // 三圈交错涟漪
       Effects.ring(b.x, y - 0.04, b.z, 0xffffff, 4.2, 0.9);
       Effects.ring(b.x, y - 0.04, b.z, 0xbfe9ff, 2.6, 0.6);
+      Effects.ring(b.x, y - 0.04, b.z, 0x8fd8ff, 5.8, 1.3);
       ballHidden = true;
     } else {
       AudioManager.play("ob");
@@ -1085,6 +1183,9 @@ export const Game = (() => {
 
   function onHoled(): void {
     GameState.go(S.HOLED);
+    // 进洞：慢动作立即回到 1，并喷出彩带
+    timeScale = 1;
+    slowmoBudget = 0;
     const h = course.hole;
     UIManager.toast(
       scoreTitle(strokes, course.def.par, true),
@@ -1098,6 +1199,7 @@ export const Game = (() => {
     Effects.ring(h.x, h.y + 0.08, h.z, 0xffe45c, 5, 0.9);
     Effects.ring(h.x, h.y + 0.08, h.z, 0xffffff, 3, 0.6);
     burstHole(h.x, h.y + 0.3, h.z);
+    Confetti.emit(h.x, h.y + 0.2, h.z);
     holeAnim.t = 0;
     holeAnim.fromX = ballPos.x;
     holeAnim.fromY = ballPos.y;
@@ -1216,6 +1318,7 @@ export const Game = (() => {
     hudTick = 0;
     hitStop = 0;
     timeScale = 1;
+    slowmoBudget = 0;
     swingPhase = 0;
     swingFrames = 0;
     followPending = false;
@@ -1225,6 +1328,10 @@ export const Game = (() => {
     CameraController.resetMotion();
     ClubModel.reset();
     Effects.clear();
+    Trail.clear();
+    SpeedLines.clear();
+    Confetti.clear();
+    Wind.clear();
   }
 
   /** 反馈层状态快照（调试 / 自动化测试用） */
@@ -1243,6 +1350,42 @@ export const Game = (() => {
   /** 以固定步长推进若干帧（不渲染） */
   function advance(steps: number, dt: number): void {
     for (let i = 0; i < steps; i++) update(dt);
+  }
+
+  /**
+   * 仅供自动化测试：把球放到洞口旁边并轻轻滚向洞杯，
+   * 之后走真实的物理判定进洞（真实的推杆路径由 smoke.ts 覆盖）。
+   */
+  function puttToHole(): void {
+    const h = course.hole;
+    const b = BallPhysics.ball;
+    let px = h.x;
+    let pz = h.z;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const tx = h.x + Math.cos(a) * 1.1;
+      const tz = h.z + Math.sin(a) * 1.1;
+      if (course.surfaceAt(tx, tz) === "green") {
+        px = tx;
+        pz = tz;
+        break;
+      }
+    }
+    b.x = b.px = px;
+    b.z = b.pz = pz;
+    b.y = b.py = course.heightAt(px, pz) + P.ballRadius;
+    const dx = h.x - px;
+    const dz = h.z - pz;
+    const len = Math.hypot(dx, dz) || 1;
+    b.vx = (dx / len) * 1.4;
+    b.vz = (dz / len) * 1.4;
+    b.vy = 0;
+    b.mode = "roll";
+    b.time = 0;
+    b.restTimer = 0;
+    b.result = "";
+    slowmoBudget = Config.FEEL.slowmoMaxSeconds;
+    GameState.force(S.BALL_ROLLING);
   }
 
   /** 立即渲染一帧 */
@@ -1287,6 +1430,7 @@ export const Game = (() => {
       advance: advance,
       renderNow: renderNow,
       feel: feel,
+      puttToHole: puttToHole,
       get course(): GameCourse {
         return course;
       },

@@ -11,6 +11,7 @@
     "test:ui": "bun run tests/ui-layout.ts",
     "test:parity": "bun run tests/parity.ts",
     "test:render": "bun run tests/render-baseline.ts",
+    "test:feedback": "bun run tests/feedback.ts",
     "test:hot": "vite build --minify false --outDir dist-hot && bun run tests/hot-alloc.ts"
   },
   "dependencies": {

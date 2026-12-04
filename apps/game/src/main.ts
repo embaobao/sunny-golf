@@ -16,6 +16,7 @@ import { AimGuide } from "./aim";
 import { AudioManager } from "./audio";
 import { BallPhysics } from "./ball-physics";
 import { CameraController } from "./camera";
+import { Confetti } from "./confetti";
 import { Config } from "./config";
 import { CourseBuilder } from "./course/index";
 import { Effects } from "./effects";
@@ -24,8 +25,11 @@ import { InputController } from "./input";
 import { Perf } from "./perf";
 import { Quality } from "./quality";
 import { SceneManager } from "./scene";
+import { SpeedLines } from "./speed-lines";
 import { GameState } from "./state";
+import { Trail } from "./trail";
 import { UIManager } from "./ui";
+import { Wind } from "./wind";
 
 /**
  * 1.0 版本挂在 window.SunnyGolf 上的工具集合。
@@ -63,6 +67,10 @@ export interface SunnyGolfGlobal {
   AudioManager: typeof AudioManager;
   Effects: typeof Effects;
   AimGuide: typeof AimGuide;
+  Trail: typeof Trail;
+  SpeedLines: typeof SpeedLines;
+  Confetti: typeof Confetti;
+  Wind: typeof Wind;
 }
 
 declare global {
@@ -88,6 +96,10 @@ window.SunnyGolf = {
   AudioManager,
   Effects,
   AimGuide,
+  Trail,
+  SpeedLines,
+  Confetti,
+  Wind,
 };
 
 async function boot(): Promise<void> {

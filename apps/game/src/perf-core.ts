@@ -12,15 +12,31 @@ export interface QualityStep {
   readonly post: PostMode;
   /** 像素比系数：1 不降，0.75 / 0.5 为降分辨率 */
   readonly scale: number;
+  /** 特效预算（0..1）：粒子数量、速度线条数、风粒子数、彩带片数都乘它 */
+  readonly fx: number;
 }
 
 export const QUALITY_LADDER: readonly QualityStep[] = [
-  { post: "bloom", scale: 1 },
-  { post: "grade", scale: 1 },
-  { post: "off", scale: 1 },
-  { post: "off", scale: 0.75 },
-  { post: "off", scale: 0.5 },
+  { post: "bloom", scale: 1, fx: 1 },
+  { post: "grade", scale: 1, fx: 1 },
+  { post: "off", scale: 1, fx: 0.8 },
+  { post: "off", scale: 0.75, fx: 0.6 },
+  { post: "off", scale: 0.5, fx: 0.4 },
 ];
+
+/**
+ * 按 post 与 scale 找一档画质（地址栏覆盖参数时用）。
+ * 找不到完全匹配的一档时，取 post 相同的第一档；再不行就用最上面一档。
+ */
+export function findStep(post: PostMode, scale: number): QualityStep {
+  let fallback: QualityStep | null = null;
+  for (let i = 0; i < QUALITY_LADDER.length; i++) {
+    const step = QUALITY_LADDER[i];
+    if (step.post === post && step.scale === scale) return step;
+    if (step.post === post && fallback === null) fallback = step;
+  }
+  return fallback ?? QUALITY_LADDER[0];
+}
 
 export interface AutoQualityOptions {
   /** 慢帧阈值（毫秒）。22 ms ≈ 45 fps */

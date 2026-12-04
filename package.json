@@ -21,8 +21,9 @@
     "test:ui": "bun run --filter '@sunny-golf/game' test:ui",
     "test:parity": "bun run --filter '@sunny-golf/game' test:parity",
     "test:render": "bun run --filter '@sunny-golf/game' test:render",
+    "test:feedback": "bun run --filter '@sunny-golf/game' test:feedback",
     "test:hot": "bun run --filter '@sunny-golf/game' test:hot",
-    "ci": "bun run check && bun run build && bun run check:levels && bun test && bun run test:smoke && bun run test:ui && bun run test:parity && bun run test:render && bun run test:hot",
+    "ci": "bun run check && bun run build && bun run check:levels && bun test && bun run test:smoke && bun run test:ui && bun run test:parity && bun run test:render && bun run test:feedback && bun run test:hot",
     "changeset": "changeset",
     "version": "changeset version"
   },

@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { createAutoQuality, initialLevel, parseOverrides, QUALITY_LADDER } from "../src/perf-core";
+import {
+  createAutoQuality,
+  findStep,
+  initialLevel,
+  parseOverrides,
+  QUALITY_LADDER,
+} from "../src/perf-core";
 
 describe("createAutoQuality", () => {
   test("稳定 60 fps 不降档", () => {
@@ -57,6 +63,26 @@ describe("createAutoQuality", () => {
     q.reset();
     expect(q.stats().samples).toBe(0);
     expect(q.level).toBe(1);
+  });
+});
+
+describe("QUALITY_LADDER", () => {
+  test("每档都带特效预算 fx", () => {
+    expect(QUALITY_LADDER.map((s) => s.fx)).toEqual([1, 1, 0.8, 0.6, 0.4]);
+  });
+
+  test("画质越低，特效预算越小", () => {
+    for (let i = 1; i < QUALITY_LADDER.length; i++) {
+      expect(QUALITY_LADDER[i].fx).toBeLessThanOrEqual(QUALITY_LADDER[i - 1].fx);
+    }
+  });
+
+  test("findStep 按 post 与 scale 找到对应档位", () => {
+    expect(findStep("bloom", 1)).toBe(QUALITY_LADDER[0]);
+    expect(findStep("off", 0.75)).toBe(QUALITY_LADDER[3]);
+    // 没有完全匹配的一档时，取 post 相同的第一档
+    expect(findStep("off", 0.9).post).toBe("off");
+    expect(findStep("off", 0.9).fx).toBeGreaterThan(0);
   });
 });
 
