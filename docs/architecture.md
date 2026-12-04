@@ -11,6 +11,14 @@
 | SceneManager | `apps/game/src/scene.ts` | 渲染器、场景、光照、天空、云、远山 |
 | BallPhysics | `packages/core/src/physics.ts` | 固定步长积分、弹跳、滚动、落水、出界、进洞、预览模拟 |
 | Effects | `apps/game/src/effects.ts` | 粒子与扩散光环 |
+| feel-core | `apps/game/src/feel-core.ts` | 手感与反馈的纯函数：挥杆角度与时长、命中停顿、镜头后拉与视场角、震动创伤值、慢动作目标、振动时长 |
+| Haptics | `apps/game/src/haptics.ts` | 振动反馈：能力探测、开关、按类别播放与间隔限制 |
+| Settings | `apps/game/src/settings.ts` | 玩家设置的读写与启动应用 |
+| ClubModel | `apps/game/src/club.ts` | 程序化球杆：后拉、下挥、随挥、淡出 |
+| Trail | `apps/game/src/trail.ts` | 飞行拖尾丝带 |
+| SpeedLines | `apps/game/src/speed-lines.ts` | 速度线 |
+| Confetti | `apps/game/src/confetti.ts` | 进洞彩带 |
+| Wind | `apps/game/src/wind.ts` | 环境风粒子（只在开局后显示） |
 | AimGuide | `apps/game/src/aim.ts` | 方向指示线、弹道预览、落点标记 |
 | CameraController | `apps/game/src/camera.ts` | 跟随、俯视、菜单环绕、进洞环绕 |
 | InputController | `apps/game/src/input.ts` | 触摸、鼠标、键盘，多点触控保护 |
@@ -49,6 +57,8 @@
 
 `requestAnimationFrame` 驱动，带 delta time 上限保护。物理用 1/120 秒固定步长加累加器，渲染按帧插值，两者解耦。
 
+每帧分真实时间与游戏时间两条线（见 ADR 0004）：命中停顿与慢动作只缩放游戏时间，镜头、球杆动画与冲击环走真实时间。
+
 ## 状态机
 
 boot → menu → aiming → charging → ballFlying → ballRolling →（penalty）→ holed → holeSummary → nextHole → gameOver。非法迁移被拒绝，例如飞行中不能选杆。
@@ -68,3 +78,19 @@ boot → menu → aiming → charging → ballFlying → ballRolling →（penal
 画质档位是一条链：泛光 → 调色 → 直出 → 直出 ×0.75 → 直出 ×0.5。起始档位由 `perf-core.ts` 的 `initialLevel()` 按设备能力选（内存 ≤ 2 GB 或核心 ≤ 2 → 直出，移动端 → 调色，桌面端内存或核心 ≥ 8 → 泛光）。`createAutoQuality()` 每帧收一个帧时间：连续 90 帧慢于 22 ms 降一档；降档后观察 240 帧，平均帧时间没降到原来的 92% 以下就退回上一档并锁定（瓶颈不在画质）；超过 250 ms 的帧（切后台）不计入。`Quality` 负责接线：读地址栏参数、初始化管线、每帧把帧时间交给降档器、降档时提示玩家。指定 `?post=` 或 `?scale=` 时关闭自动降档。
 
 判定逻辑与渲染、DOM 完全隔离，所以 `apps/game/tests/perf-core.test.ts` 能在 Bun 里直接测。`?fps=1` 打开帧率浮层，显示帧率、帧时间、后期档位、像素比与绘制调用。
+
+档位链每级还带一个特效预算 `fx`（1.0 / 1.0 / 0.8 / 0.6 / 0.4），降档时粒子、速度线、风粒子与彩带的数量按预算缩减。
+
+## 手感与动态反馈
+
+每帧的时间分两条线（见 ADR 0004）：真实时间给镜头、球杆动画与冲击环，游戏时间给物理、定时器、球、粒子与其余特效。命中停顿期间游戏时间为 0，世界冻结但继续渲染；慢动作只缩放游戏时间，物理步长不变，所以停球点与帧率无关。
+
+| 环节 | 模块 | 做法 |
+| --- | --- | --- |
+| 拉弓 | `ui/components/aim-overlay.ts`、`club.ts`、`camera.ts` | 屏幕上的刻度环与功率弧每次拖动只写两个属性；球杆后拉角跟随力度（带阻尼），镜头后拉并拉宽视场角 |
+| 击球瞬间 | `game.ts`、`effects.ts`、`camera.ts` | 松手后先下挥（至少渲染 2 帧），接触时给球初速度、命中停顿、冲击环、镜头震动、振动与音效；停顿结束的那一帧球杆进入随挥 |
+| 振动 | `haptics.ts` | 蓄力每跨一档、击球、落地、撞树、落水、出界、进洞各有时长；设备不支持时自动降级 |
+| 动态 | `trail.ts`、`speed-lines.ts`、`effects.ts`、`confetti.ts`、`wind.ts` | 飞行拖尾丝带、速度线、按地表变化的落地粒子（草屑 / 沙尘 / 水）、进洞彩带与慢动作、环境风粒子 |
+| 设置 | `settings.ts`、`ui/components/pause-screen.ts` | 音效 / 振动 / 镜头震动三个开关，持久化到 `localStorage` |
+
+手感数值集中在 `feel-core.ts` 的纯函数里（`Config.FEEL` 提供参数），特效数量乘画质档位的 `fx` 预算。菜单状态下不显示球杆、拖尾、速度线、彩带与风粒子。
