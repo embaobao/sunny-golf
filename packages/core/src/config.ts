@@ -8,6 +8,12 @@ import type { Club, SurfaceKey, SurfaceParams, SurfaceType } from "./types";
 
 export const VERSION = "1.0.0";
 
+/**
+ * 物理版本号：物理规则变化时递增（1.1.0 起飞行段受风影响）。
+ * 服务端重放按版本区分，避免新旧结果混用。
+ */
+export const PHYSICS_VERSION = "1.1.0";
+
 /* ---------- 物理 ---------- */
 export const PHYSICS = {
   /** 重力加速度 (m/s²) */
@@ -18,6 +24,11 @@ export const PHYSICS = {
   maxFrameDelta: 0.1,
   /** 空气阻力系数（与速度平方成正比） */
   airDrag: 0.0026,
+  /**
+   * 风的放大倍数：按 0.0026 的阻力系数估算，不放大时 5 m/s 的侧风对铁杆只偏约 1 m，
+   * 风会形同虚设；放大 3 倍后铁杆偏 3–4 m、木杆偏 5–6 m。
+   */
+  windFactor: 3,
   /** 纯滚动时重力沿坡面分量的比例（实心球为 5/7） */
   slopeFactor: 5 / 7,
   /** 法向速度低于此值不再弹起，转为滚动 */

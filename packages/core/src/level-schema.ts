@@ -20,6 +20,13 @@ const GreenDefSchema = Vec2Schema.extend({
   slopeZ: z.number(),
 });
 
+export const WindDefSchema = z.object({
+  /** 风吹向的方向：与航向角同约定（0 = -Z，90 = +X） */
+  dirDeg: z.number(),
+  /** 风速 (m/s) */
+  speed: z.number().min(0).max(9),
+});
+
 export const HoleDefSchema = z.object({
   name: z.string().min(1),
   par: z.number().int().min(3).max(6),
@@ -37,6 +44,8 @@ export const HoleDefSchema = z.object({
   waters: z.array(CircleSchema),
   /** 场内障碍树；场外森林带由 seed 自动生成 */
   trees: z.array(TreeDefSchema),
+  /** 风；缺省即无风 */
+  wind: WindDefSchema.optional(),
 });
 
 export const LevelPackSchema = z.object({
@@ -49,5 +58,6 @@ export type Vec2 = z.infer<typeof Vec2Schema>;
 export type CircleDef = z.infer<typeof CircleSchema>;
 export type TreeDef = z.infer<typeof TreeDefSchema>;
 export type GreenDef = z.infer<typeof GreenDefSchema>;
+export type WindDef = z.infer<typeof WindDefSchema>;
 export type HoleDef = z.infer<typeof HoleDefSchema>;
 export type LevelPack = z.infer<typeof LevelPackSchema>;

@@ -57,6 +57,8 @@ export function createPhysics(): Physics {
 
   const ball = createBody();
   const ghost = createBody();
+  // 预览用的风权重：0 表示预览忽略风（真实击球始终按 1 计算）
+  let previewWindScale = 1;
   const lastSafe = { x: 0, y: 0, z: 0 }; // 上一杆的位置（罚杆后回到这里）
   // 事件对象池：events 里前 eventCount 项是尚未消费的事件；对象只增不删，稳态下零分配
   const events: PhysicsEvent[] = [];
@@ -225,9 +227,9 @@ export function createPhysics(): Physics {
 
   /**
    * 推进一步。这是整个物理的核心：飞行 / 弹跳 / 滚动 / 落水 / 出界 / 进洞都在这里。
-   * s: 球状态；out: 事件收集器
+   * s: 球状态；out: 事件收集器；windScale: 风的权重（0 = 无风，1 = 完整风）
    */
-  function integrate(s: BallBody, dt: number, out: EventSink | null): void {
+  function integrate(s: BallBody, dt: number, out: EventSink | null, windScale: number): void {
     const c = requireCourse();
     s.px = s.x;
     s.py = s.y;
@@ -235,12 +237,18 @@ export function createPhysics(): Physics {
     s.time += dt;
 
     if (s.mode === "air") {
-      /* ----- 飞行：重力 + 空气阻力 ----- */
-      const speed = Math.hypot(s.vx, s.vy, s.vz);
+      /* ----- 飞行：重力 + 空气阻力（按相对气流计算，风只影响飞行段） ----- */
+      // 相对气流 = 球速 − 风速：风把球的水平路径吹偏，也顺带改变升阻
+      const wx = c.wind.x * P.windFactor * windScale;
+      const wz = c.wind.z * P.windFactor * windScale;
+      const rx = s.vx - wx;
+      const ry = s.vy;
+      const rz = s.vz - wz;
+      const speed = Math.hypot(rx, ry, rz);
       const k = P.airDrag * speed * dt;
-      s.vx -= s.vx * k;
-      s.vy -= P.gravity * dt + s.vy * k;
-      s.vz -= s.vz * k;
+      s.vx -= rx * k;
+      s.vy -= P.gravity * dt + ry * k;
+      s.vz -= rz * k;
 
       collideTrees(s, dt, out);
 
@@ -433,10 +441,10 @@ export function createPhysics(): Physics {
     clearEvents();
   }
 
-  /** 推进一个固定步长 */
+  /** 推进一个固定步长：真实的球始终按完整风计算 */
   function step(dt: number): void {
     if (ball.mode !== "air" && ball.mode !== "roll") return;
-    integrate(ball, dt, sink);
+    integrate(ball, dt, sink, 1);
   }
 
   /** 渲染插值位置：alpha ∈ [0,1) 表示当前帧落在上一步与这一步之间的位置 */
@@ -471,7 +479,7 @@ export function createPhysics(): Physics {
 
     const maxSteps = Math.ceil(P.maxShotTime / dt) + 4;
     for (let i = 0; i < maxSteps && (ghost.mode === "air" || ghost.mode === "roll"); i++) {
-      integrate(ghost, dt, null);
+      integrate(ghost, dt, null, previewWindScale);
       const justLanded = ghost.landed && preview.landingIndex < 0;
       if (justLanded) preview.landingIndex = n;
       const mode = modeOf(ghost);
@@ -494,6 +502,14 @@ export function createPhysics(): Physics {
     preview.z = ghost.z;
     preview.result = ghost.result;
     return preview;
+  }
+
+  /**
+   * 瞄准预览是否计入风：关掉时预览按零风计算（风权重 0）。
+   * 真实的击球不受这个开关影响，永远按完整风计算。
+   */
+  function setPreviewWind(on: boolean): void {
+    previewWindScale = on ? 1 : 0;
   }
 
   function distanceToHole(): number {
@@ -519,6 +535,7 @@ export function createPhysics(): Physics {
     hit: hit,
     step: step,
     simulate: simulate,
+    setPreviewWind: setPreviewWind,
     getRenderPosition: getRenderPosition,
     distanceToHole: distanceToHole,
   };

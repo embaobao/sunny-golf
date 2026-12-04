@@ -54,6 +54,12 @@ export interface Tree {
   tint: number;
 }
 
+/** 建模时的覆盖项：每日挑战等场景按数据派生关卡属性时用 */
+export interface CourseOverrides {
+  /** 覆盖关卡数据里的风：世界坐标下的风速向量 */
+  wind?: Vec2;
+}
+
 export interface CourseBounds {
   minX: number;
   maxX: number;
@@ -67,6 +73,8 @@ export interface CourseModel {
   index: number;
   bounds: CourseBounds;
   waterLevel: number;
+  /** 世界坐标下的风速向量（m/s）：x 向右，z 向屏幕内；无风时精确为 0 */
+  wind: Vec2;
   trees: Tree[];
   green: GreenDef;
   tee: Vec2 & { y: number };
@@ -165,6 +173,11 @@ export interface Physics {
   hit(yaw: number, power: number, club: Club): void;
   step(dt: number): void;
   simulate(yaw: number, power: number, club: Club): Preview;
+  /**
+   * 瞄准预览是否计入风：关掉时预览按零风计算。
+   * 真实的击球始终受风影响，这个开关只影响 simulate()。
+   */
+  setPreviewWind(on: boolean): void;
   getRenderPosition<T extends Vec3Target>(alpha: number, target: T): T;
   distanceToHole(): number;
 }

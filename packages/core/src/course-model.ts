@@ -1,15 +1,34 @@
 import { FOREST, TERRAIN } from "./config";
-import type { HoleDef } from "./level-schema";
-import type { CourseBounds, CourseModel, SurfaceKey, Tree, TreeType, Vec2 } from "./types";
-import { createRng, distToSegment, lerp, smoothstep } from "./utils";
+import type { HoleDef, WindDef } from "./level-schema";
+import type {
+  CourseBounds,
+  CourseModel,
+  CourseOverrides,
+  SurfaceKey,
+  Tree,
+  TreeType,
+  Vec2,
+} from "./types";
+import { createRng, DEG, distToSegment, lerp, smoothstep } from "./utils";
 
 const T = TERRAIN;
+
+/**
+ * 风的方位角与风速 → 世界坐标下的风速向量。
+ * 方位角与航向角同约定（0 = -Z，90 = +X），指向风吹去的方向。
+ */
+export function windVector(wind: WindDef): Vec2 {
+  // 无风必须精确为 0：飞行积分要能与加风之前逐位一致
+  if (wind.speed === 0) return { x: 0, z: 0 };
+  const a = wind.dirDeg * DEG;
+  return { x: Math.sin(a) * wind.speed, z: -Math.cos(a) * wind.speed };
+}
 
 /** 球场数据模型：纯计算，不依赖 three.js 与 DOM，浏览器与 Bun 共用 */
 /* =========================================================
  * 球场数据模型（纯计算，不涉及 three.js）
  * ========================================================= */
-export function createModel(def: HoleDef, index: number): CourseModel {
+export function createModel(def: HoleDef, index: number, overrides?: CourseOverrides): CourseModel {
   const rng = createRng(def.seed);
   const path = def.path;
   const green = def.green;
@@ -178,11 +197,19 @@ export function createModel(def: HoleDef, index: number): CourseModel {
 
   const hole = { x: def.hole.x, z: def.hole.z, y: heightAt(def.hole.x, def.hole.z) };
 
+  // 风：关卡数据优先，可被 overrides 覆盖（每日挑战按种子派生风）
+  const wind = overrides?.wind
+    ? { x: overrides.wind.x, z: overrides.wind.z }
+    : def.wind
+      ? windVector(def.wind)
+      : { x: 0, z: 0 };
+
   return {
     def: def,
     index: index,
     bounds: bounds,
     waterLevel: waterLevel,
+    wind: wind,
     trees: trees,
     green: green,
     tee: { x: def.tee.x, z: def.tee.z, y: teeH },
