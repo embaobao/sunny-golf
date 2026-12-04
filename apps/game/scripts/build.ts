@@ -5,7 +5,7 @@ const root = join(import.meta.dir, "..");
 const outDir = join(root, "dist");
 
 const result = await Bun.build({
-  entrypoints: [join(root, "src", "main.js")],
+  entrypoints: [join(root, "src", "main.ts")],
   target: "browser",
   format: "iife",
   minify: true,

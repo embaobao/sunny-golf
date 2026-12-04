@@ -1,17 +1,26 @@
+import {
+  type BallMode,
+  type Club,
+  clamp,
+  DEG,
+  lerp,
+  type PhysicsEvent,
+  type SurfaceKey,
+  yawTo,
+} from "@sunny-golf/core";
 import { HOLES } from "@sunny-golf/levels";
 import * as THREE from "three";
-import { AimGuide } from "./aim.js";
-import { AudioManager } from "./audio.js";
-import { BallPhysics } from "./ball-physics.js";
-import { CameraController } from "./camera.js";
-import { Config } from "./config.js";
-import { CourseBuilder } from "./course/index.js";
-import { Effects } from "./effects.js";
-import { InputController } from "./input.js";
-import { SceneManager } from "./scene.js";
-import { GameState } from "./state.js";
-import { UIManager } from "./ui.js";
-import { Utils } from "./utils.js";
+import { AimGuide } from "./aim";
+import { AudioManager } from "./audio";
+import { BallPhysics } from "./ball-physics";
+import { type CameraContext, CameraController } from "./camera";
+import { Config } from "./config";
+import { CourseBuilder, type GameCourse } from "./course/index";
+import { Effects } from "./effects";
+import { InputController } from "./input";
+import { SceneManager } from "./scene";
+import { GameState, type GameStateName } from "./state";
+import { byId, UIManager } from "./ui";
 
 /* =========================================================
  * 13. Game —— 主循环与流程调度
@@ -20,61 +29,123 @@ import { Utils } from "./utils.js";
  *       · 所有流程切换都通过 GameState.go()，状态变化时同步 UI
  * ========================================================= */
 
+/** 已完成球洞的成绩 */
+interface ScoreRecord {
+  name: string;
+  par: number;
+  strokes: number;
+  holed: boolean;
+}
+
+/** 蓄力手势的状态 */
+interface AimState {
+  active: boolean;
+  baseYaw: number;
+  yaw: number;
+  power: number;
+  sx: number;
+  sy: number;
+  cx: number;
+  cy: number;
+}
+
+/** 进洞动画的状态 */
+interface HoleAnim {
+  t: number;
+  fromX: number;
+  fromY: number;
+  fromZ: number;
+}
+
+/** 延时动作 */
+interface Timer {
+  t: number;
+  fn: () => void;
+}
+
+/** 供调试 / 自动化测试读取的状态快照 */
+export interface GameSnapshot {
+  state: GameStateName;
+  hole: number;
+  par: number;
+  strokes: number;
+  total: number;
+  club: string;
+  power: number;
+  distance: number;
+  ball: { x: number; y: number; z: number; mode: BallMode };
+  view: "follow" | "top";
+  paused: boolean;
+}
+
 export const Game = (() => {
   const S = GameState.S;
   const P = Config.PHYSICS;
 
-  let course = null;
+  let course!: GameCourse;
+  let courseReady = false;
   let holeIndex = 0;
   let strokes = 0; // 本洞已用杆数（含罚杆）
-  let scores = []; // 已完成球洞：[{ name, par, strokes, holed }]
+  let scores: (ScoreRecord | undefined)[] = []; // 已完成球洞
   let clubId = "driver";
   let time = 0;
   let accumulator = 0; // 物理时间累加器
   let paused = false;
   let lastFrameTime = 0;
   let ballHidden = false;
-  let holeAnim = null; // 进洞动画
-  let bestTotal = null; // 个人最佳总杆数
+  let holeAnim: HoleAnim | null = null; // 进洞动画
+  let bestTotal: number | null = null; // 个人最佳总杆数
   let previewDirty = false;
-  const timers = []; // 延时动作：随暂停冻结，随切洞 / 重开清空
+  const timers: Timer[] = []; // 延时动作：随暂停冻结，随切洞 / 重开清空
   let timerGeneration = 0;
 
-  const aim = { active: false, baseYaw: 0, yaw: 0, power: 0, sx: 0, sy: 0, cx: 0, cy: 0 };
-  let ballPos = null,
-    holePos = null,
-    rollAxis = null; // 延迟到 init() 中创建
-  const cameraCtx = { state: "", ball: null, hole: null, course: null, groundY: 0, vx: 0, vz: 0 };
+  const aim: AimState = {
+    active: false,
+    baseYaw: 0,
+    yaw: 0,
+    power: 0,
+    sx: 0,
+    sy: 0,
+    cx: 0,
+    cy: 0,
+  };
+  let ballPos!: THREE.Vector3;
+  let holePos!: THREE.Vector3;
+  let rollAxis!: THREE.Vector3; // 延迟到 init() 中创建
+  let cameraCtx!: CameraContext;
 
   /* ---------- 小工具 ---------- */
-  function getClub() {
+  function getClub(): Club {
     for (let i = 0; i < Config.CLUBS.length; i++)
       if (Config.CLUBS[i].id === clubId) return Config.CLUBS[i];
     return Config.CLUBS[0];
   }
 
-  function completedTotal() {
+  function completedTotal(): number {
     let total = 0;
-    for (let i = 0; i < scores.length; i++) if (scores[i]) total += scores[i].strokes;
+    for (let i = 0; i < scores.length; i++) {
+      const s = scores[i];
+      if (s) total += s.strokes;
+    }
     return total;
   }
 
-  function totalStrokes() {
+  function totalStrokes(): number {
     return completedTotal() + (scores[holeIndex] ? 0 : strokes);
   }
 
   /** 球下方的地面高度（落水区域取水面） */
-  function groundHeightAt(x, z) {
+  function groundHeightAt(x: number, z: number): number {
     const h = course.heightAt(x, z);
     return course.surfaceAt(x, z) === "water" ? Math.max(h, course.waterLevel) : h;
   }
 
   /** 延时执行；与游戏时间同步，暂停时不会流逝 */
-  function after(seconds, fn) {
+  function after(seconds: number, fn: () => void): void {
     timers.push({ t: seconds, fn: fn });
   }
 
-  function runTimers(dt) {
+  function runTimers(dt: number): void {
     for (let i = 0; i < timers.length; ) {
       const timer = timers[i];
       timer.t -= dt;
@@ -89,16 +160,16 @@ export const Game = (() => {
     }
   }
 
-  function clearTimers() {
+  function clearTimers(): void {
     timers.length = 0;
     timerGeneration++;
   }
 
-  function isPlaying() {
+  function isPlaying(): boolean {
     return GameState.isAny(S.AIMING, S.CHARGING, S.BALL_FLYING, S.BALL_ROLLING, S.PENALTY, S.HOLED);
   }
 
-  function scoreTitle(n, par, holed) {
+  function scoreTitle(n: number, par: number, holed: boolean): string {
     if (!holed) return "杆数用尽";
     if (n === 1) return "一杆进洞！";
     const diff = n - par;
@@ -107,7 +178,7 @@ export const Game = (() => {
     return Config.SCORE_TITLES[String(diff)];
   }
 
-  function scoreTag(n, par, holed) {
+  function scoreTag(n: number, par: number, holed: boolean): string {
     if (!holed) return "未进洞";
     if (n === 1) return "一杆进洞";
     const diff = n - par;
@@ -116,20 +187,20 @@ export const Game = (() => {
     return Config.SCORE_TAGS[String(diff)];
   }
 
-  function loadBest() {
+  function loadBest(): void {
     try {
       const raw = window.localStorage.getItem(Config.RULES.bestStorageKey);
-      const n = parseInt(raw, 10);
+      const n = parseInt(raw ?? "", 10);
       if (n > 0) bestTotal = n;
-    } catch (err) {
+    } catch {
       /* 隐私模式等场景下 localStorage 不可用，忽略 */
     }
   }
 
-  function saveBest(total) {
+  function saveBest(total: number): void {
     try {
       window.localStorage.setItem(Config.RULES.bestStorageKey, String(total));
-    } catch (err) {
+    } catch {
       /* 忽略 */
     }
   }
@@ -137,14 +208,12 @@ export const Game = (() => {
   /* =========================================================
    * 初始化
    * ========================================================= */
-  function init() {
+  function init(): void {
     ballPos = new THREE.Vector3();
     holePos = new THREE.Vector3();
     rollAxis = new THREE.Vector3();
-    cameraCtx.ball = ballPos;
-    cameraCtx.hole = holePos;
 
-    const canvas = document.getElementById("scene");
+    const canvas = byId<HTMLCanvasElement>("scene");
     SceneManager.init(canvas);
     Effects.init(SceneManager.scene);
     Effects.resize(SceneManager.renderer.domElement.height, SceneManager.camera.fov);
@@ -187,7 +256,16 @@ export const Game = (() => {
 
     GameState.onChange(onStateChange);
     loadBest();
-    loadHole(0);
+    const firstCourse = loadHole(0);
+    cameraCtx = {
+      state: GameState.current,
+      ball: ballPos,
+      hole: holePos,
+      course: firstCourse,
+      groundY: 0,
+      vx: 0,
+      vz: 0,
+    };
     GameState.go(S.MENU);
     UIManager.setScreen("start", true);
 
@@ -201,12 +279,12 @@ export const Game = (() => {
     requestAnimationFrame(frame);
   }
 
-  function onResize() {
+  function onResize(): void {
     InputController.cancelAll(); // 坐标基准变了，先结束进行中的手势
     SceneManager.resize();
   }
 
-  function onStateChange(next) {
+  function onStateChange(next: GameStateName): void {
     UIManager.setClubEnabled(next === S.AIMING || next === S.CHARGING);
     if (next !== S.CHARGING) UIManager.setAimOverlay(null);
   }
@@ -214,7 +292,7 @@ export const Game = (() => {
   /* =========================================================
    * 主循环：requestAnimationFrame + delta time
    * ========================================================= */
-  function frame(now) {
+  function frame(now: number): void {
     requestAnimationFrame(frame);
     // 限制单帧时间增量：卡顿或切回前台时不会让物理"瞬移"
     const dt = Math.min(Math.max((now - lastFrameTime) / 1000, 0), P.maxFrameDelta);
@@ -224,7 +302,7 @@ export const Game = (() => {
     SceneManager.render();
   }
 
-  function update(dt) {
+  function update(dt: number): void {
     time += dt;
     runTimers(dt);
 
@@ -253,14 +331,13 @@ export const Game = (() => {
     }
 
     // 渲染插值：当前帧落在上一步与这一步之间
-    const alpha = Utils.clamp(accumulator / P.fixedTimeStep, 0, 1);
+    const alpha = clamp(accumulator / P.fixedTimeStep, 0, 1);
     BallPhysics.getRenderPosition(alpha, ballPos);
 
     updateBallView(dt);
     updateAim();
 
     cameraCtx.state = GameState.current;
-    cameraCtx.course = course;
     cameraCtx.groundY = groundHeightAt(ballPos.x, ballPos.z);
     cameraCtx.vx = BallPhysics.ball.vx;
     cameraCtx.vz = BallPhysics.ball.vz;
@@ -268,7 +345,7 @@ export const Game = (() => {
 
     const topView = CameraController.mode === "top" && GameState.current !== S.MENU;
     AimGuide.setTopMarkers(topView, ballPos, holePos, CameraController.topHeight);
-    AimGuide.update(dt, time, Utils.clamp(CameraController.heightAboveFocus / 45, 1, 5));
+    AimGuide.update(dt, time, clamp(CameraController.heightAboveFocus / 45, 1, 5));
 
     Effects.update(dt);
     course.update(dt, time);
@@ -277,7 +354,7 @@ export const Game = (() => {
   }
 
   /* ---------- 球的表现：位置、滚动旋转、贴地阴影 ---------- */
-  function updateBallView(dt) {
+  function updateBallView(dt: number): void {
     const mesh = SceneManager.ballMesh;
     const shadow = SceneManager.ballShadow;
     const R = P.ballRadius;
@@ -288,9 +365,9 @@ export const Game = (() => {
       const k = Math.min(1, holeAnim.t / 0.55);
       const eased = k * k * (3 - 2 * k);
       ballPos.set(
-        Utils.lerp(holeAnim.fromX, course.hole.x, eased),
-        Utils.lerp(holeAnim.fromY, course.hole.y - R * 1.7, eased),
-        Utils.lerp(holeAnim.fromZ, course.hole.z, eased),
+        lerp(holeAnim.fromX, course.hole.x, eased),
+        lerp(holeAnim.fromY, course.hole.y - R * 1.7, eased),
+        lerp(holeAnim.fromZ, course.hole.z, eased),
       );
       mesh.scale.setScalar(1 - 0.3 * eased);
       if (k >= 1) {
@@ -320,11 +397,11 @@ export const Game = (() => {
     const altitude = Math.max(0, ballPos.y - R - ground);
     shadow.position.set(ballPos.x, ground + 0.05, ballPos.z);
     shadow.scale.setScalar(R * (1.35 + altitude * 0.07));
-    shadow.material.opacity = Utils.clamp(0.5 - altitude * 0.014, 0.12, 0.5);
+    shadow.material.opacity = clamp(0.5 - altitude * 0.014, 0.12, 0.5);
   }
 
   /* ---------- 瞄准预览 ---------- */
-  function updateAim() {
+  function updateAim(): void {
     const st = GameState.current;
     if (st === S.AIMING) {
       AimGuide.showDirection(ballPos, CameraController.baseYaw);
@@ -342,7 +419,7 @@ export const Game = (() => {
    * ========================================================= */
 
   /** 生成并切换到第 index 个球洞，球放到发球台 */
-  function loadHole(index) {
+  function loadHole(index: number): GameCourse {
     holeIndex = index;
     strokes = 0;
     clearTimers();
@@ -350,8 +427,10 @@ export const Game = (() => {
     holeAnim = null;
     ballHidden = false;
 
-    if (course) course.dispose();
+    if (courseReady) course.dispose();
     course = CourseBuilder.build(HOLES[index], index);
+    courseReady = true;
+    if (cameraCtx) cameraCtx.course = course;
     SceneManager.setCourse(course);
     BallPhysics.setCourse(course);
     AimGuide.setCourse(course);
@@ -360,7 +439,7 @@ export const Game = (() => {
 
     holePos.set(course.hole.x, course.hole.y, course.hole.z);
     CameraController.alignTo(
-      Utils.yawTo(course.hole.x - course.tee.x, course.hole.z - course.tee.z),
+      yawTo(course.hole.x - course.tee.x, course.hole.z - course.tee.z),
       true,
     );
     CameraController.snap();
@@ -368,9 +447,10 @@ export const Game = (() => {
     UIManager.setHoleInfo(index + 1, course.def.par);
     UIManager.setStrokes(0, totalStrokes());
     UIManager.setPower(0);
+    return course;
   }
 
-  function startGame() {
+  function startGame(): void {
     AudioManager.unlock();
     scores = [];
     UIManager.setScreen("start", false);
@@ -380,7 +460,7 @@ export const Game = (() => {
     UIManager.toast("第 1 洞", course.def.name + " · 标准杆 " + course.def.par, "info", 2400);
   }
 
-  function restart() {
+  function restart(): void {
     InputController.cancelAll();
     paused = false;
     UIManager.setScreen("summary", false);
@@ -398,16 +478,16 @@ export const Game = (() => {
   }
 
   /** 根据距离和地面推荐球杆 */
-  function suggestClub(distance, surface) {
+  function suggestClub(distance: number, surface: SurfaceKey): string {
     if (surface === "green") return "putter";
     const iron = Config.CLUBS[1];
     const carry =
-      ((iron.maxSpeed * iron.maxSpeed * Math.sin(2 * iron.loftDeg * Utils.DEG)) / P.gravity) * 0.92;
+      ((iron.maxSpeed * iron.maxSpeed * Math.sin(2 * iron.loftDeg * DEG)) / P.gravity) * 0.92;
     return distance <= carry ? "iron" : "driver";
   }
 
   /** 球停稳后进入下一杆：相机回到球后方并朝向球洞 */
-  function beginTurn() {
+  function beginTurn(): void {
     const b = BallPhysics.ball;
     const distance = BallPhysics.distanceToHole();
     const surface = course.surfaceAt(b.x, b.z);
@@ -425,11 +505,11 @@ export const Game = (() => {
 
     // 球离洞很近时收起旗杆，避免挡住视线
     course.setFlagVisible(!(surface === "green" && distance < 4.5));
-    CameraController.alignTo(Utils.yawTo(course.hole.x - b.x, course.hole.z - b.z), false);
+    CameraController.alignTo(yawTo(course.hole.x - b.x, course.hole.z - b.z), false);
     GameState.go(S.AIMING);
   }
 
-  function selectClub(id) {
+  function selectClub(id: string): void {
     if (paused || !GameState.isAny(S.AIMING, S.CHARGING) || id === clubId) return;
     clubId = id;
     UIManager.setClub(clubId);
@@ -437,19 +517,19 @@ export const Game = (() => {
     previewDirty = true;
   }
 
-  function toggleView() {
+  function toggleView(): void {
     UIManager.setViewMode(CameraController.toggleMode());
     AudioManager.play("ui");
   }
 
-  function toggleSound() {
+  function toggleSound(): void {
     AudioManager.unlock();
     AudioManager.setMuted(!AudioManager.muted);
     UIManager.setMuted(AudioManager.muted);
     AudioManager.play("ui");
   }
 
-  function onKey(action, arg) {
+  function onKey(action: string, arg?: string): void {
     if (action === "pause") {
       if (paused) setPaused(false);
       else setPaused(true);
@@ -458,10 +538,10 @@ export const Game = (() => {
     if (paused) return;
     if (action === "sound") toggleSound();
     else if (action === "view") toggleView();
-    else if (action === "club") selectClub(arg);
+    else if (action === "club" && arg) selectClub(arg);
   }
 
-  function setPaused(flag) {
+  function setPaused(flag: boolean): void {
     if (paused === flag) return;
     if (flag && !isPlaying()) return; // 菜单 / 结算界面不暂停
     paused = flag;
@@ -472,7 +552,7 @@ export const Game = (() => {
   }
 
   /* ---------- 击球手势 ---------- */
-  function aimStart(x, y) {
+  function aimStart(x: number, y: number): void {
     aim.active = true;
     aim.sx = aim.cx = x;
     aim.sy = aim.cy = y;
@@ -486,14 +566,14 @@ export const Game = (() => {
     UIManager.setAimOverlay({ sx: x, sy: y, cx: x, cy: y, power: 0 });
   }
 
-  function aimMove(x, y) {
+  function aimMove(x: number, y: number): void {
     if (!aim.active) return;
     aim.cx = x;
     aim.cy = y;
     const dx = x - aim.sx,
       dy = y - aim.sy;
     const length = Math.hypot(dx, dy);
-    aim.power = Utils.clamp(length / InputController.maxPullPx(), 0, 1);
+    aim.power = clamp(length / InputController.maxPullPx(), 0, 1);
     // 击球方向 = 拖动方向的反方向（弹弓手感）；拖动太短时不做方向修正
     aim.yaw = aim.baseYaw + (length > 8 ? Math.atan2(-dx, dy) : 0);
     previewDirty = true;
@@ -501,7 +581,7 @@ export const Game = (() => {
     UIManager.setAimOverlay({ sx: aim.sx, sy: aim.sy, cx: x, cy: y, power: aim.power });
   }
 
-  function aimEnd() {
+  function aimEnd(): void {
     if (!aim.active) return;
     aim.active = false;
     UIManager.setAimOverlay(null);
@@ -516,7 +596,7 @@ export const Game = (() => {
     hit();
   }
 
-  function aimCancel() {
+  function aimCancel(): void {
     if (!aim.active) return;
     aim.active = false;
     aim.power = 0; // 与 HUD 保持一致，避免残留上一杆的力度
@@ -530,7 +610,7 @@ export const Game = (() => {
   }
 
   /** 挥杆：计杆、给球初速度、进入飞行 / 滚动状态 */
-  function hit() {
+  function hit(): void {
     const club = getClub();
     strokes++;
     UIManager.setStrokes(strokes, totalStrokes());
@@ -563,7 +643,7 @@ export const Game = (() => {
   /* =========================================================
    * 物理事件 → 反馈与流程
    * ========================================================= */
-  function handlePhysicsEvents() {
+  function handlePhysicsEvents(): void {
     const events = BallPhysics.events;
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
@@ -608,16 +688,16 @@ export const Game = (() => {
   }
 
   /** 让游戏状态与球的物理状态保持一致（飞行 ⇄ 滚动） */
-  function syncBallState() {
+  function syncBallState(): void {
     const mode = BallPhysics.ball.mode;
     if (GameState.is(S.BALL_FLYING) && mode === "roll") GameState.go(S.BALL_ROLLING);
     else if (GameState.is(S.BALL_ROLLING) && mode === "air") GameState.go(S.BALL_FLYING);
   }
 
-  function onGroundHit(e) {
+  function onGroundHit(e: PhysicsEvent): void {
     const R = P.ballRadius;
     const y = e.y - R;
-    const strength = Utils.clamp(e.speed / 18, 0.15, 1);
+    const strength = clamp(e.speed / 18, 0.15, 1);
     if (e.surface === "sand") {
       AudioManager.play("sand", strength);
       Effects.burst({
@@ -661,7 +741,7 @@ export const Game = (() => {
   }
 
   /** 落水 / 出界：罚杆并回到上一杆的位置 */
-  function onPenalty(kind) {
+  function onPenalty(kind: "water" | "ob"): void {
     GameState.go(S.PENALTY);
     strokes += Config.RULES.penaltyStrokes;
     UIManager.setStrokes(strokes, totalStrokes());
@@ -719,7 +799,7 @@ export const Game = (() => {
     });
   }
 
-  function onHoled() {
+  function onHoled(): void {
     GameState.go(S.HOLED);
     const h = course.hole;
     UIManager.toast(
@@ -753,7 +833,7 @@ export const Game = (() => {
     });
   }
 
-  function onBallStopped() {
+  function onBallStopped(): void {
     if (strokes >= Config.RULES.maxStrokesPerHole) {
       UIManager.toast("杆数用尽", "本洞按 " + strokes + " 杆计", "info", 2000);
       finishHole(false);
@@ -763,7 +843,7 @@ export const Game = (() => {
   }
 
   /** 本洞结束（进洞或达到杆数上限）：记录成绩并弹出单洞面板 */
-  function finishHole(holed) {
+  function finishHole(holed: boolean): void {
     const def = course.def;
     scores[holeIndex] = { name: def.name, par: def.par, strokes: strokes, holed: holed };
     UIManager.setStrokes(strokes, totalStrokes());
@@ -783,7 +863,7 @@ export const Game = (() => {
   }
 
   /** 进入下一洞；最后一洞则进入总结算 */
-  function nextHole() {
+  function nextHole(): void {
     if (!GameState.is(S.HOLE_SUMMARY)) return;
     GameState.go(S.NEXT_HOLE);
     UIManager.setScreen("hole", false);
@@ -805,13 +885,14 @@ export const Game = (() => {
     });
   }
 
-  function gameOver() {
+  function gameOver(): void {
     GameState.go(S.GAME_OVER);
-    const rows = [];
+    const rows: { name: string; par: number; strokes: number; diff: number; tag: string }[] = [];
     let total = 0,
       parTotal = 0;
     for (let i = 0; i < scores.length; i++) {
       const s = scores[i];
+      if (!s) continue;
       total += s.strokes;
       parTotal += s.par;
       rows.push({
@@ -823,7 +904,7 @@ export const Game = (() => {
       });
     }
     const diff = total - parTotal;
-    let bestText;
+    let bestText: string;
     if (bestTotal === null || total < bestTotal) {
       bestTotal = total;
       saveBest(total);
@@ -842,7 +923,7 @@ export const Game = (() => {
   }
 
   /** 供调试 / 自动化测试读取的状态快照 */
-  function getSnapshot() {
+  function getSnapshot(): GameSnapshot {
     const b = BallPhysics.ball;
     return {
       state: GameState.current,
@@ -873,7 +954,7 @@ export const Game = (() => {
       beginTurn: beginTurn,
       selectClub: selectClub,
       setPaused: setPaused,
-      get course() {
+      get course(): GameCourse {
         return course;
       },
     },
