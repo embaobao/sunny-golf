@@ -1,4 +1,4 @@
-import type { AimOverlayData } from "./types";
+import type { AimOverlayData, WindPillData } from "./types";
 
 /** 高频通道：每帧或每次拖动都会变的值。直接写 DOM，不进 store。 */
 export interface HotState {
@@ -9,6 +9,8 @@ export interface HotState {
   /** 0..1 */
   power: number;
   aim: AimOverlayData | null;
+  /** 风向标；null 表示没有风 */
+  wind: WindPillData | null;
 }
 
 export type HotChannel = keyof HotState;
@@ -23,7 +25,14 @@ export interface Hot {
 type Sink = (value: never) => void;
 
 export function createHot(): Hot {
-  const latest: HotState = { distance: -1, strokes: 0, total: 0, power: 0, aim: null };
+  const latest: HotState = {
+    distance: -1,
+    strokes: 0,
+    total: 0,
+    power: 0,
+    aim: null,
+    wind: null,
+  };
   const sinks = new Map<HotChannel, Sink>();
 
   function bind<K extends HotChannel>(channel: K, apply: (value: HotState[K]) => void): () => void {

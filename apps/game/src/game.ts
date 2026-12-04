@@ -7,6 +7,7 @@ import {
   lerp,
   type PhysicsEvent,
   type SurfaceKey,
+  wrapAngle,
   yawTo,
 } from "@sunny-golf/core";
 import { HOLES } from "@sunny-golf/levels";
@@ -30,7 +31,7 @@ import { applySettings, type GameSettings, loadSettings, saveSettings } from "./
 import { SpeedLines } from "./speed-lines";
 import { GameState, type GameStateName } from "./state";
 import { Trail } from "./trail";
-import { type AimOverlayData, byId, UIManager } from "./ui";
+import { type AimOverlayData, byId, UIManager, type WindPillData } from "./ui";
 import { Wind } from "./wind";
 
 /* =========================================================
@@ -493,11 +494,15 @@ export const Game = (() => {
       onToggleSound: toggleSound,
       onToggleVibration: toggleVibration,
       onToggleShake: toggleShake,
+      onTogglePreviewWind: togglePreviewWind,
     });
 
     // 启动时读取设置并应用到音效、振动与镜头震动
     settings = loadSettings();
     applySettings(settings);
+    // 预览是否计入风：默认开
+    UIManager.setPreviewWind(settings.previewWind);
+    BallPhysics.setPreviewWind(settings.previewWind);
 
     InputController.init(canvas, {
       canAim: () => !paused && GameState.is(S.AIMING),
@@ -641,6 +646,7 @@ export const Game = (() => {
     // 蓄力时镜头后拉并拉宽视场角
     cameraCtx.power = GameState.is(S.CHARGING) ? aim.power : 0;
     CameraController.update(realDt, cameraCtx);
+    updateWindPill();
 
     const topView = CameraController.mode === "top" && GameState.current !== S.MENU;
     AimGuide.setTopMarkers(topView, ballPos, holePos, CameraController.topHeight);
@@ -760,8 +766,47 @@ export const Game = (() => {
     if (st !== S.CHARGING || !aim.active || !previewDirty) return;
     previewDirty = false;
     const club = getClub();
+    // 预览按设置决定是否计入风；真实击球始终受风影响
+    BallPhysics.setPreviewWind(settings.previewWind);
     const preview = BallPhysics.simulate(aim.yaw, aim.power, club);
     AimGuide.showPreview(ballPos, aim.yaw, preview, club);
+  }
+
+  /* ---------- HUD 风标 ---------- */
+  // 复用的数据对象：只有风或相机朝向变化超过阈值才发布，主循环零分配
+  const windPill: WindPillData = { angle: 0, speed: 0, visible: false };
+  let windPillAngle = 0;
+  let windPillSpeed = -1;
+  let windPillVisible = false;
+  let windPillReady = false;
+
+  /**
+   * 风向标：箭头相对当前视角旋转（风向角 − 相机朝向）。
+   * 风或相机朝向变化超过 0.5° 才发布一次，菜单状态不显示。
+   */
+  function updateWindPill(): void {
+    const w = course.wind;
+    const speed = Math.hypot(w.x, w.z);
+    const visible = GameState.current !== S.MENU;
+    // 风的方位角：航向角约定（0 = -Z，增大向右）
+    const windYaw = speed > 0 ? Math.atan2(w.x, -w.z) : 0;
+    const angle = wrapAngle(windYaw - CameraController.baseYaw);
+    if (
+      windPillReady &&
+      visible === windPillVisible &&
+      Math.abs(speed - windPillSpeed) < 0.05 &&
+      Math.abs(wrapAngle(angle - windPillAngle)) <= Config.WIND.publishEpsilonDeg * DEG
+    ) {
+      return;
+    }
+    windPillReady = true;
+    windPillVisible = visible;
+    windPillSpeed = speed;
+    windPillAngle = angle;
+    windPill.angle = angle;
+    windPill.speed = speed;
+    windPill.visible = visible;
+    UIManager.setWind(windPill);
   }
 
   /* =========================================================
@@ -792,6 +837,8 @@ export const Game = (() => {
     if (courseReady) course.dispose();
     course = CourseBuilder.build(HOLES[index], index);
     courseReady = true;
+    // 风粒子跟随本洞的真实风矢量
+    Wind.set(course.wind.x, course.wind.z);
     if (cameraCtx) cameraCtx.course = course;
     SceneManager.setCourse(course);
     BallPhysics.setCourse(course);
@@ -911,6 +958,16 @@ export const Game = (() => {
     UIManager.setShake(settings.shake);
     AudioManager.play("ui");
     saveSettings(settings);
+  }
+
+  /** 瞄准预览是否计入风：关掉后预览忽略风，真实击球仍然受风影响 */
+  function togglePreviewWind(): void {
+    settings.previewWind = !settings.previewWind;
+    BallPhysics.setPreviewWind(settings.previewWind);
+    UIManager.setPreviewWind(settings.previewWind);
+    AudioManager.play("ui");
+    saveSettings(settings);
+    previewDirty = true; // 预览立刻按新的设置重算
   }
 
   function onKey(action: string, arg?: string): void {

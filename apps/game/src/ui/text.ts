@@ -22,3 +22,16 @@ export function intText(n: number): string {
 export function distText(n: number): string {
   return n < 0 ? "—" : n < RANGE ? DIST_TEXT[n] : n + " m";
 }
+
+/* 风速文本：0.0–9.9 m/s 预生成，运行时只查表 */
+const WIND_RANGE = 100;
+const WIND_TEXT: string[] = [];
+for (let i = 0; i < WIND_RANGE; i++) {
+  WIND_TEXT.push((i / 10).toFixed(1) + " m/s");
+}
+
+/** 风速文本；超出 0.0–9.9 m/s 的范围才现场拼一次 */
+export function windText(speed: number): string {
+  const i = Math.round(speed * 10);
+  return i >= 0 && i < WIND_RANGE ? WIND_TEXT[i] : speed.toFixed(1) + " m/s";
+}

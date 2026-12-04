@@ -53,6 +53,13 @@ export function createPauseScreen(store: UIStore): HTMLElement {
       store.getState().handlers?.onToggleShake();
     },
   });
+  const previewWind = createSwitch({
+    label: "预览含风",
+    checked: true,
+    onChange: () => {
+      store.getState().handlers?.onTogglePreviewWind();
+    },
+  });
   const vibrationNote = h(
     "p",
     { class: "text-[12px] font-semibold text-ink-soft" },
@@ -67,6 +74,7 @@ export function createPauseScreen(store: UIStore): HTMLElement {
     settingRow("音效", sound.el),
     settingRow("振动", vibration.el, vibrationNote),
     settingRow("镜头震动", shake.el),
+    settingRow("预览含风", previewWind.el),
   );
 
   // 开关状态跟着设置走：静音时音效开关是关的，设备不支持振动时振动开关禁用
@@ -81,6 +89,10 @@ export function createPauseScreen(store: UIStore): HTMLElement {
   store.watch(
     (s) => s.shake,
     (on) => shake.setChecked(on),
+  );
+  store.watch(
+    (s) => s.previewWind,
+    (on) => previewWind.setChecked(on),
   );
   store.watch(
     (s) => s.vibrationSupported,

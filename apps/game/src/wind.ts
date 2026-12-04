@@ -21,6 +21,8 @@ export const Wind = (() => {
   let alphaAttr!: Float32Array;
   const phase = new Float32Array(COUNT);
 
+  let windX = 0;
+  let windZ = 0;
   let playing = false;
   let count = COUNT;
   let budget = 1;
@@ -83,6 +85,12 @@ export const Wind = (() => {
     }
   }
 
+  /** 设置真实风矢量 (m/s)：粒子跟着风走 */
+  function set(x: number, z: number): void {
+    windX = x;
+    windZ = z;
+  }
+
   /** 只在对局状态显示；菜单状态必须完全隐藏 */
   function setPlaying(on: boolean): void {
     playing = on;
@@ -128,12 +136,13 @@ export const Wind = (() => {
     time += simDt;
     material.uniforms.uScale.value = pixelHeight / (2 * Math.tan((camera.fov * DEG) / 2));
 
-    // 固定风向（度，0 = -Z，增大向右转），带轻微阵风起伏
-    const ang = FEEL.windAngle * DEG;
+    // 真实风矢量（来自关卡数据），带轻微阵风起伏
     const gust = 1 + FEEL.windGust * Math.sin(time * 0.7);
-    const speed = FEEL.windSpeed * gust;
-    const dx = Math.sin(ang) * speed * simDt;
-    const dz = -Math.cos(ang) * speed * simDt;
+    const speed = Math.hypot(windX, windZ) * gust;
+    const dx = windX * gust * simDt;
+    const dz = windZ * gust * simDt;
+    // 风太小就淡出：无风的洞看不到风粒子
+    const fade = clamp((speed - Config.WIND.particleFadeSpeed) / 0.6, 0, 1);
     const halfX = F.boxX * 0.5;
     const halfY = F.boxY * 0.5;
     const halfZ = F.boxZ * 0.5;
@@ -158,7 +167,7 @@ export const Wind = (() => {
       const ey = 1 - Math.abs(y) / halfY;
       const ez = 1 - Math.abs(z) / halfZ;
       const edge = Math.min(ex, Math.min(ey, ez));
-      alphaAttr[i] = clamp(edge / 0.25, 0, 1) * F.alpha;
+      alphaAttr[i] = clamp(edge / 0.25, 0, 1) * F.alpha * fade;
     }
     points.position.set(cx, cy, cz);
     geometry.attributes.position.needsUpdate = true;
@@ -169,6 +178,7 @@ export const Wind = (() => {
     init: init,
     update: update,
     clear: clear,
+    set: set,
     setPlaying: setPlaying,
     setBudget: setBudget,
     reseed: reseed,

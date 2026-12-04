@@ -17,13 +17,20 @@ export interface GameSettings {
   vibration: boolean;
   /** 镜头震动 */
   shake: boolean;
+  /** 瞄准预览是否计入风 */
+  previewWind: boolean;
 }
 
 /** localStorage 里的键 */
 export const SETTINGS_KEY = "sunny-golf-3d.settings.v1";
 
-/** 默认值：音效开、振动开、镜头震动开 */
-export const DEFAULT_SETTINGS: GameSettings = { muted: false, vibration: true, shake: true };
+/** 默认值：音效开、振动开、镜头震动开、预览含风 */
+export const DEFAULT_SETTINGS: GameSettings = {
+  muted: false,
+  vibration: true,
+  shake: true,
+  previewWind: true,
+};
 
 /** 读取设置；没有记录或记录损坏时返回默认值 */
 export function loadSettings(): GameSettings {
@@ -36,6 +43,8 @@ export function loadSettings(): GameSettings {
       vibration:
         typeof parsed.vibration === "boolean" ? parsed.vibration : DEFAULT_SETTINGS.vibration,
       shake: typeof parsed.shake === "boolean" ? parsed.shake : DEFAULT_SETTINGS.shake,
+      previewWind:
+        typeof parsed.previewWind === "boolean" ? parsed.previewWind : DEFAULT_SETTINGS.previewWind,
     };
   } catch {
     /* 隐私模式等场景下 localStorage 不可用，用默认值 */

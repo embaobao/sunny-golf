@@ -1,4 +1,12 @@
-import { type CourseModel, createModel, createRng, type HoleDef, hash2 } from "@sunny-golf/core";
+import {
+  type CourseModel,
+  clamp,
+  createModel,
+  createRng,
+  dampAngle,
+  type HoleDef,
+  hash2,
+} from "@sunny-golf/core";
 import * as THREE from "three";
 import { Config } from "../config";
 
@@ -409,14 +417,29 @@ function buildCupAndFlag(course: GameCourse, group: THREE.Group, own: Owned): vo
   course.setFlagVisible = (visible: boolean): void => {
     flag.visible = visible;
   };
-  course.update = (_dt: number, time: number): void => {
+  // 旗面当前的偏转角（弧度）：平滑地转向下风方向
+  let flagYaw = 0;
+  course.update = (dt: number, time: number): void => {
+    // 旗面朝下风方向偏转：局部 +X 轴转到风的方向（方向向量 (cos θ, -sin θ) ∝ (wx, wz)）
+    const wind = course.wind;
+    const windSpeed = Math.hypot(wind.x, wind.z);
+    if (windSpeed > 0.001) {
+      flagYaw = dampAngle(flagYaw, Math.atan2(-wind.z, wind.x), Config.WIND.flagLambda, dt);
+      flag.rotation.y = flagYaw;
+    }
+    // 摆幅与频率随风速增大；无风时保持轻微飘动
+    const gust = clamp(windSpeed / Config.WIND.flagFullSpeed, 0, 1);
+    const amp = 0.09 + 0.1 * gust;
+    const amp2 = 0.05 + 0.07 * gust;
+    const freq = 5.2 + 2.4 * gust;
+    const freq2 = 2.3 + 1.2 * gust;
     const pos = clothGeo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const x = clothBase[i * 3];
       const w = x / 1.3; // 0（旗杆侧）→ 1（旗尾）
       pos.setZ(
         i,
-        Math.sin(time * 5.2 - x * 4.2) * 0.09 * w + Math.sin(time * 2.3 - x * 2.1) * 0.05 * w,
+        Math.sin(time * freq - x * 4.2) * amp * w + Math.sin(time * freq2 - x * 2.1) * amp2 * w,
       );
       pos.setY(i, clothBase[i * 3 + 1] - w * w * 0.12);
     }

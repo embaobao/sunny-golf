@@ -112,12 +112,16 @@ function audit(page: Page, viewport: string, state: string): Promise<string[]> {
 
       if (state === "hud") {
         const holeCard = inViewport(q('[data-slot="hole-card"]'), "信息卡");
+        const windPill = inViewport(q('[data-slot="wind-pill"]'), "风向标");
         const actions = inViewport(q('[data-slot="hud-actions"]'), "操作按钮组");
         const hint = inViewport(q('[data-slot="hint"]'), "提示");
         const power = inViewport(q('[data-slot="power-card"]'), "力度条");
         const clubs = inViewport(q('[data-slot="club-bar"]'), "球杆栏");
         noOverlap(holeCard, actions, "信息卡与操作按钮");
         noOverlap(holeCard, clubs, "信息卡与球杆栏");
+        noOverlap(windPill, holeCard, "风向标与信息卡");
+        noOverlap(windPill, actions, "风向标与操作按钮");
+        noOverlap(windPill, clubs, "风向标与球杆栏");
         noOverlap(hint, power, "提示与力度条");
         noOverlap(hint, clubs, "提示与球杆栏");
         noOverlap(power, clubs, "力度条与球杆栏");

@@ -15,6 +15,7 @@ export interface UIHandlers {
   onToggleSound(): void;
   onToggleVibration(): void;
   onToggleShake(): void;
+  onTogglePreviewWind(): void;
   onClub(id: string): void;
 }
 
@@ -54,6 +55,16 @@ export interface ToastData {
   duration: number;
   /** 是否正在显示；隐藏时保留数据，退场过渡里文字不消失 */
   on: boolean;
+}
+
+/** HUD 风标的数据（高频通道） */
+export interface WindPillData {
+  /** 风向相对相机朝向的偏角（弧度，正值向右） */
+  angle: number;
+  /** 风速 (m/s) */
+  speed: number;
+  /** 是否显示（菜单状态不显示风标） */
+  visible: boolean;
 }
 
 /** 蓄力橡皮筋：起点 (sx, sy)、当前点 (cx, cy) 与力度 */

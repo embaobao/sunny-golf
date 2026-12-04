@@ -6,6 +6,7 @@ import { createHintPill } from "./hint-pill";
 import { createHoleCard } from "./hole-card";
 import { createHudActions } from "./hud-actions";
 import { createPowerCard } from "./power-card";
+import { createWindPill } from "./wind-pill";
 
 /** 游戏内 HUD：左上信息卡、右上操作按钮、底部提示 / 力度条 / 球杆 */
 export function createHud(store: UIStore, hot: Hot): HTMLElement {
@@ -19,7 +20,16 @@ export function createHud(store: UIStore, hot: Hot): HTMLElement {
     h(
       "header",
       { class: "flex items-start justify-between gap-2.5 max-[350px]:flex-wrap" },
-      createHoleCard(store, hot),
+      // 信息卡与风向标：窄屏上下叠放，宽屏并排
+      h(
+        "div",
+        {
+          class:
+            "flex flex-col items-start gap-1.5 min-[520px]:flex-row min-[520px]:items-start min-[520px]:gap-2.5",
+        },
+        createHoleCard(store, hot),
+        createWindPill(hot),
+      ),
       createHudActions(store),
     ),
     h(

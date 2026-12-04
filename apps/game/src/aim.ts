@@ -333,5 +333,12 @@ export const AimGuide = (() => {
     setTopMarkers: setTopMarkers,
     resetMotion: resetMotion,
     update: update,
+    /** 落点圆环的世界坐标（调试 / 自动化测试用） */
+    get landingX(): number {
+      return landingRing.position.x;
+    },
+    get landingZ(): number {
+      return landingRing.position.z;
+    },
   };
 })();

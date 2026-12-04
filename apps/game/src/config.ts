@@ -121,9 +121,7 @@ export const Config = {
     slowmoDist: 1.5,
     slowmoSpeedMin: 0.05,
     slowmoSpeedMax: 5,
-    /* 风：固定风向（度，0 = -Z，增大向右转）与风速（米/秒），带轻微阵风起伏 */
-    windAngle: 38,
-    windSpeed: 2.2,
+    /* 风粒子：阵风起伏（风速来自关卡数据，这里只做起伏） */
     windGust: 0.35,
     /* 特效常量：拖尾 / 速度线 / 彩带 / 风粒子 */
     fx: {
@@ -168,6 +166,22 @@ export const Config = {
         alpha: 0.5, // 粒子的基础不透明度
       },
     },
+  },
+
+  /* ---------- 风 ---------- */
+  WIND: {
+    /** 风力分档阈值 (m/s)：低于 calm 是静风，低于 breeze 是微风，低于 strong 是强风，其余大风 */
+    calmSpeed: 1.5,
+    breezeSpeed: 4,
+    strongSpeed: 6.5,
+    /** 风向标：风速或相机朝向变化超过这个角度（度）才发布 */
+    publishEpsilonDeg: 0.5,
+    /** 风粒子：风速低于这个值 (m/s) 就淡出 */
+    particleFadeSpeed: 0.3,
+    /** 旗帜：风速达到这个值 (m/s) 时摆幅与频率最大 */
+    flagFullSpeed: 6,
+    /** 旗帜：朝向跟随下风方向的平滑系数 */
+    flagLambda: 4,
   },
 
   /* ---------- 渲染 ---------- */

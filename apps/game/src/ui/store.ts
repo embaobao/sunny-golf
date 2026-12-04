@@ -35,6 +35,8 @@ export interface UIState {
   vibration: boolean;
   /** 镜头震动是否开启（玩家的设置） */
   shake: boolean;
+  /** 瞄准预览是否计入风（玩家的设置） */
+  previewWind: boolean;
   /** 设备是否支持振动（与玩家的设置无关） */
   vibrationSupported: boolean;
   screens: Record<ScreenName, boolean>;
@@ -65,6 +67,7 @@ export function createUIStore(): UIStore {
     muted: false,
     vibration: true,
     shake: true,
+    previewWind: true,
     vibrationSupported: Haptics.supported,
     screens: { start: false, pause: false, help: false, hole: false, summary: false },
     holePanel: null,

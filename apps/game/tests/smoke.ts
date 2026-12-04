@@ -74,6 +74,18 @@ expect(hud.checked === 1, "应只有一个选中的球杆");
 expect(hud.toastOn === "true" && (hud.toast ?? "").includes("第 1 洞"), "开局提示 " + hud.toast);
 expect(hud.hintOn === "true", "操作提示应显示");
 
+/* ---------- 风标：第 1 洞无风 ---------- */
+const windHole1 = await page.evaluate(() => {
+  const pill = document.querySelector('[data-slot="wind-pill"]');
+  return {
+    text: pill?.textContent ?? null,
+    tier: pill?.getAttribute("data-tier") ?? null,
+    arrow: document.querySelector('[data-slot="wind-arrow"]')?.getAttribute("style") ?? null,
+  };
+});
+expect(windHole1.text === "0.0 m/s", "第 1 洞风标应显示 0.0 m/s，实际 " + windHole1.text);
+expect(windHole1.tier === "0", "第 1 洞风力分档应为静风，实际 " + windHole1.tier);
+
 await page.getByRole("radio", { name: /推杆/ }).click();
 expect(
   (await page.evaluate(() => window.SunnyGolf.Game.getSnapshot().club)) === "putter",
@@ -176,14 +188,14 @@ const switches = await page.evaluate(() => {
     checked: list.map((el) => el.getAttribute("aria-checked")),
   };
 });
-expect(switches.count === 3, "暂停面板应有 3 个设置开关，实际 " + switches.count);
+expect(switches.count === 4, "暂停面板应有 4 个设置开关，实际 " + switches.count);
 expect(
-  (switches.labels ?? []).join(",") === "音效,振动,镜头震动",
-  "设置开关应依次是音效 / 振动 / 镜头震动，实际 " + JSON.stringify(switches.labels),
+  (switches.labels ?? []).join(",") === "音效,振动,镜头震动,预览含风",
+  "设置开关应依次是音效 / 振动 / 镜头震动 / 预览含风，实际 " + JSON.stringify(switches.labels),
 );
 expect(
-  (switches.checked ?? []).join(",") === "true,true,true",
-  "默认三个开关都应打开，实际 " + JSON.stringify(switches.checked),
+  (switches.checked ?? []).join(",") === "true,true,true,true",
+  "默认四个开关都应打开，实际 " + JSON.stringify(switches.checked),
 );
 const vibrationSwitch = page.locator('[role="switch"][aria-label="振动"]');
 await vibrationSwitch.click();
@@ -420,6 +432,45 @@ const shake = await page.evaluate(() => {
 });
 expect(shake.before > 0.7, "关闭震动后加的创伤值应先被记录，实际 " + shake.before);
 expect(shake.after === 0, "关闭震动期间创伤值应衰减到 0，实际 " + shake.after);
+
+/* ---------- 风：切到第 2 洞，风标显示风速；关掉「预览含风」后落点环位置改变 ---------- */
+const wind = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  // 主循环已冻结：两次瞄准的手势完全一致，只有风开关不同
+  d.loadHole(1);
+  d.beginTurn();
+  d.advance(2, 1 / 60);
+  const pill = document.querySelector('[data-slot="wind-pill"]');
+  const text = pill?.textContent ?? null;
+  const tier = pill?.getAttribute("data-tier") ?? null;
+  const arrow = document.querySelector('[data-slot="wind-arrow"]')?.getAttribute("style") ?? null;
+
+  // 蓄力到 70%，记下落点圆环的位置（预览含风）
+  d.aimStart(320, 500);
+  d.aimMove(320, 500 + G.InputController.maxPullPx() * 0.7);
+  d.advance(4, 1 / 60);
+  const on = { x: G.AimGuide.landingX, z: G.AimGuide.landingZ };
+
+  // 关掉「预览含风」，同样的手势再算一次
+  document.querySelector<HTMLElement>('[role="switch"][aria-label="预览含风"]')?.click();
+  d.aimStart(320, 500);
+  d.aimMove(320, 500 + G.InputController.maxPullPx() * 0.7);
+  d.advance(4, 1 / 60);
+  const off = { x: G.AimGuide.landingX, z: G.AimGuide.landingZ };
+  const switched = document
+    .querySelector('[role="switch"][aria-label="预览含风"]')
+    ?.getAttribute("aria-checked");
+  return { text, tier, arrow, on, off, switched };
+});
+expect(wind.text === "2.8 m/s", "第 2 洞风标应显示 2.8 m/s，实际 " + wind.text);
+expect(wind.tier === "1", "第 2 洞风力分档应为微风，实际 " + wind.tier);
+expect((wind.arrow ?? "").includes("rotate("), "风标箭头应带旋转角，实际 " + wind.arrow);
+expect(wind.switched === "false", "点「预览含风」开关后应关闭，实际 " + wind.switched);
+expect(
+  Math.hypot(wind.on.x - wind.off.x, wind.on.z - wind.off.z) > 1,
+  "关掉「预览含风」后落点环位置应不同 " + JSON.stringify(wind),
+);
 
 await browser.close();
 if (problems.length) {

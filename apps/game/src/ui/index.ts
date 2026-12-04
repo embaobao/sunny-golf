@@ -12,6 +12,7 @@ import type {
   ToastTone,
   UIHandlers,
   ViewMode,
+  WindPillData,
 } from "./types";
 
 export { byId } from "./dom";
@@ -117,6 +118,16 @@ export const UIManager = (() => {
     store.setState({ shake: on });
   }
 
+  /** 瞄准预览是否计入风 */
+  function setPreviewWind(on: boolean) {
+    store.setState({ previewWind: on });
+  }
+
+  /** 风向标（高频通道） */
+  function setWind(data: WindPillData | null) {
+    hot.publish("wind", data);
+  }
+
   /* ---------- 面板 ---------- */
   function setScreen(name: ScreenName, open: boolean) {
     store.setState((s) => ({ screens: { ...s.screens, [name]: open } }));
@@ -152,6 +163,8 @@ export const UIManager = (() => {
     setMuted,
     setVibration,
     setShake,
+    setPreviewWind,
+    setWind,
     setScreen,
     showHolePanel,
     showSummary,
