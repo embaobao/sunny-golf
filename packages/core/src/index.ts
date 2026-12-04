@@ -4,5 +4,6 @@ export * from "./course-model";
 // 避免 zod 被打进浏览器产物。这里只做类型转发。
 export type { CircleDef, GreenDef, HoleDef, LevelPack, TreeDef, WindDef } from "./level-schema";
 export * from "./physics";
+export * from "./progress";
 export * from "./types";
 export * from "./utils";

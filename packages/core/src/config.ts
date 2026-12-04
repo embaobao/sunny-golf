@@ -113,6 +113,26 @@ export const RULES = {
   maxStrokesPerHole: 10,
 } as const;
 
+/* ---------- 奖励 ---------- */
+export const REWARD = {
+  /** 进洞的基础金币 */
+  baseHoled: 10,
+  /** 未进洞的基础金币（安慰奖） */
+  baseMissed: 2,
+  /** 每颗星的金币 */
+  perStar: 8,
+  /** 小鸟球奖励 */
+  birdie: 15,
+  /** 老鹰球奖励 */
+  eagle: 40,
+  /** 一杆进洞奖励（与小鸟、老鹰取最高的一档） */
+  ace: 100,
+  /** 连击每级加的金币 */
+  streakPerLevel: 5,
+  /** 连击最多按几级计金币 */
+  streakCap: 5,
+} as const;
+
 /* ---------- 地形生成 ---------- */
 export const TERRAIN = {
   /** 地形网格边长 (m) */
