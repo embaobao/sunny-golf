@@ -1,0 +1,133 @@
+import { Utils } from "./utils.js";
+
+/* =========================================================
+ * 12. AudioManager —— Web Audio 合成音效（不加载任何音频文件）
+ *     浏览器要求用户手势后才能发声，因此首次触摸 / 点击时调用 unlock()。
+ * ========================================================= */
+
+export const AudioManager = (() => {
+  let ctx = null, master = null, noiseBuffer = null;
+  let muted = false;
+
+  function ensure() {
+    if (ctx) return true;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    try {
+      ctx = new AC();
+    } catch (err) {
+      ctx = null;
+      return false;
+    }
+    master = ctx.createGain();
+    master.gain.value = muted ? 0 : 0.55;
+    master.connect(ctx.destination);
+
+    // 1 秒白噪声，供挥杆 / 沙坑 / 水花等音效复用
+    noiseBuffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    return true;
+  }
+
+  /** 在用户手势（touchstart / click）中调用：创建并恢复 AudioContext */
+  function unlock() {
+    if (!ensure()) return;
+    if (ctx.state === 'suspended') ctx.resume().catch(function () {});
+  }
+
+  /** 一个带包络的振荡器音 */
+  function tone(o) {
+    const t0 = ctx.currentTime + (o.delay || 0);
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = o.type || 'sine';
+    osc.frequency.setValueAtTime(o.freq, t0);
+    if (o.to) osc.frequency.exponentialRampToValueAtTime(o.to, t0 + o.dur);
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(o.gain || 0.3, t0 + (o.attack || 0.008));
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
+    osc.connect(gain);
+    gain.connect(master);
+    osc.start(t0);
+    osc.stop(t0 + o.dur + 0.03);
+  }
+
+  /** 一段经过滤波的噪声 */
+  function noise(o) {
+    const t0 = ctx.currentTime + (o.delay || 0);
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = o.type || 'lowpass';
+    filter.frequency.setValueAtTime(o.freq || 1200, t0);
+    if (o.to) filter.frequency.exponentialRampToValueAtTime(o.to, t0 + o.dur);
+    filter.Q.value = o.q || 0.8;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(o.gain || 0.3, t0 + (o.attack || 0.005));
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    src.start(t0, Math.random() * 0.5);
+    src.stop(t0 + o.dur + 0.03);
+  }
+
+  const SOUNDS = {
+    swing(p) { noise({ type: 'bandpass', freq: 500, to: 2200, dur: 0.2, gain: 0.1 + 0.14 * (p || 0.5), q: 1.2 }); },
+    hit(p) {
+      const k = 0.5 + 0.5 * (p || 0.5);
+      tone({ type: 'triangle', freq: 210, to: 70, dur: 0.14, gain: 0.5 * k });
+      noise({ type: 'highpass', freq: 1800, dur: 0.05, gain: 0.25 * k });
+    },
+    putt() {
+      tone({ type: 'sine', freq: 340, to: 170, dur: 0.08, gain: 0.3 });
+      noise({ type: 'highpass', freq: 2500, dur: 0.03, gain: 0.12 });
+    },
+    bounce(p) { tone({ type: 'sine', freq: 150, to: 70, dur: 0.09, gain: 0.35 * Utils.clamp((p || 2) / 12, 0.08, 1) }); },
+    sand() { noise({ type: 'lowpass', freq: 1400, to: 400, dur: 0.28, gain: 0.4 }); },
+    tree() {
+      noise({ type: 'bandpass', freq: 2600, to: 900, dur: 0.16, gain: 0.22, q: 0.9 });
+      tone({ type: 'sine', freq: 180, to: 110, dur: 0.08, gain: 0.2 });
+    },
+    water() {
+      tone({ type: 'sine', freq: 620, to: 110, dur: 0.32, gain: 0.4 });
+      noise({ type: 'bandpass', freq: 1500, to: 500, dur: 0.45, gain: 0.3, q: 0.7 });
+    },
+    ob() {
+      tone({ type: 'square', freq: 330, dur: 0.16, gain: 0.12 });
+      tone({ type: 'square', freq: 247, dur: 0.26, gain: 0.12, delay: 0.17 });
+    },
+    hole() {
+      [523.25, 659.25, 783.99, 1046.5].forEach(function (f, i) {
+        tone({ type: 'triangle', freq: f, dur: 0.32, gain: 0.3, delay: i * 0.09 });
+      });
+      noise({ type: 'highpass', freq: 5000, dur: 0.25, gain: 0.08, delay: 0.3 });
+    },
+    ui() { tone({ type: 'sine', freq: 880, to: 1180, dur: 0.06, gain: 0.14 }); },
+    fanfare() {
+      [523.25, 659.25, 783.99, 659.25, 1046.5].forEach(function (f, i) {
+        tone({ type: 'triangle', freq: f, dur: i === 4 ? 0.6 : 0.18, gain: 0.28, delay: i * 0.14 });
+      });
+    }
+  };
+
+  /** 播放一个音效；intensity 为 0~1 的强度参数（可选） */
+  function play(name, intensity) {
+    if (muted || !ensure() || ctx.state !== 'running') return;
+    const fn = SOUNDS[name];
+    if (!fn) return;
+    try { fn(intensity); } catch (err) { /* 音效失败不应影响游戏 */ }
+  }
+
+  function setMuted(next) {
+    muted = !!next;
+    if (master) master.gain.value = muted ? 0 : 0.55;
+  }
+
+  return {
+    unlock: unlock, play: play, setMuted: setMuted,
+    get muted() { return muted; }
+  };
+})();
