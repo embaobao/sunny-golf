@@ -1,0 +1,167 @@
+import { Config } from "../config.js";
+import { Utils } from "../utils.js";
+
+const T = Config.TERRAIN;
+
+/** 球场数据模型：纯计算，不依赖 three.js 与 DOM，浏览器与 Bun 共用 */
+/* =========================================================
+ * 球场数据模型（纯计算，不涉及 three.js）
+ * ========================================================= */
+export function createModel(def, index) {
+  const rng = Utils.createRng(def.seed);
+  const path = def.path;
+  const green = def.green;
+  const bunkers = def.bunkers || [];
+  const waters = def.waters || [];
+  const waterLevel = T.waterLevel;
+
+  // 起伏相位由种子决定：同一洞每次生成都一样
+  const phases = [rng() * 6.283, rng() * 6.283];
+
+  function undulation(x, z) {
+    let h = 0;
+    for (let i = 0; i < T.undulation.length; i++) {
+      const u = T.undulation[i];
+      const phase = phases[i % phases.length];
+      h += u[0] * Math.sin(x * u[1] + phase) * Math.cos(z * u[2] + phase * 0.7);
+    }
+    return h;
+  }
+
+  const teeH = undulation(def.tee.x, def.tee.z);
+  const greenH = undulation(green.x, green.z);
+
+  // 地形包围盒：可打区域 + 外围缓冲
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < path.length; i++) {
+    minX = Math.min(minX, path[i].x); maxX = Math.max(maxX, path[i].x);
+    minZ = Math.min(minZ, path[i].z); maxZ = Math.max(maxZ, path[i].z);
+  }
+  const margin = def.roughWidth + T.margin;
+  const bounds = { minX: minX - margin, maxX: maxX + margin, minZ: minZ - margin, maxZ: maxZ + margin };
+
+  /** 到球道中线折线的距离：决定球道 / 长草 / 出界 */
+  function distToPath(x, z) {
+    let best = Infinity;
+    for (let i = 0; i < path.length - 1; i++) {
+      const a = path[i], b = path[i + 1];
+      const d = Utils.distToSegment(x, z, a.x, a.z, b.x, b.z);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  /** 地面高度 */
+  function heightAt(x, z) {
+    let h = undulation(x, z);
+
+    // 发球台压平
+    const dTee = Math.hypot(x - def.tee.x, z - def.tee.z);
+    if (dTee < T.teeFlatRadius + T.teeBlend) {
+      h = Utils.lerp(teeH, h, Utils.smoothstep(T.teeFlatRadius, T.teeFlatRadius + T.teeBlend, dTee));
+    }
+
+    // 果岭压平，并叠加一个可控的坡度（推杆时的"线路"就来自这里）
+    const dGreen = Math.hypot(x - green.x, z - green.z);
+    if (dGreen < green.r + T.greenBlend) {
+      const mask = 1 - Utils.smoothstep(green.r - 0.5, green.r + T.greenBlend, dGreen);
+      const tilt = (x - green.x) * green.slopeX + (z - green.z) * green.slopeZ;
+      h = Utils.lerp(h, greenH + tilt, mask);
+    }
+
+    // 沙坑下凹
+    for (let i = 0; i < bunkers.length; i++) {
+      const b = bunkers[i];
+      const d = Math.hypot(x - b.x, z - b.z);
+      if (d < b.r) h -= T.sandDepth * (1 - Utils.smoothstep(b.r * 0.45, b.r, d));
+    }
+
+    // 水池：周围压平到 0，池底深挖
+    for (let i = 0; i < waters.length; i++) {
+      const w = waters[i];
+      const d = Math.hypot(x - w.x, z - w.z);
+      if (d < w.r * T.waterFlatten) {
+        const flat = 1 - Utils.smoothstep(w.r * 0.95, w.r * T.waterFlatten, d);
+        h = Utils.lerp(h, 0, flat);
+        if (d < w.r) h -= T.waterDepth * (1 - Utils.smoothstep(w.r * 0.5, w.r, d));
+      }
+    }
+
+    // 地形边缘下沉，与外围大地面衔接
+    const edge = Math.min(x - bounds.minX, bounds.maxX - x, z - bounds.minZ, bounds.maxZ - z);
+    if (edge < T.edgeBlend) h = Utils.lerp(T.edgeY, h, Utils.smoothstep(0, T.edgeBlend, edge));
+
+    return h;
+  }
+
+  /** 地面类型：'ob' | 'green' | 'sand' | 'water' | 'fairway' | 'rough' */
+  function surfaceAt(x, z) {
+    const d = distToPath(x, z);
+    if (d > def.roughWidth) return 'ob';
+    if (Math.hypot(x - green.x, z - green.z) <= green.r) return 'green';
+    for (let i = 0; i < bunkers.length; i++) {
+      const b = bunkers[i];
+      if (Math.hypot(x - b.x, z - b.z) <= b.r) return 'sand';
+    }
+    if (waters.length && heightAt(x, z) < waterLevel) return 'water';
+    if (d <= def.fairwayWidth) return 'fairway';
+    return 'rough';
+  }
+
+  // 坡度（有限差分）。返回的对象是复用的，调用方需立即读取。
+  const grad = { x: 0, z: 0 };
+  function gradientAt(x, z) {
+    const e = 0.25;
+    grad.x = (heightAt(x + e, z) - heightAt(x - e, z)) / (2 * e);
+    grad.z = (heightAt(x, z + e) - heightAt(x, z - e)) / (2 * e);
+    return grad;
+  }
+
+  /* ---------- 树木：场内障碍树 + 场外森林带 ---------- */
+  const trees = [];
+  function addTree(x, z, s, type) {
+    const pine = type === 'pine';
+    trees.push({
+      x: x, z: z, s: s, type: type,
+      trunkR: (pine ? 0.26 : 0.30) * s,     // 树干半径（碰撞用）
+      trunkH: (pine ? 1.7 : 2.3) * s,       // 树干高度
+      canopyY: (pine ? 4.3 : 4.1) * s,      // 树冠球心高度
+      canopyR: (pine ? 1.75 : 2.2) * s,     // 树冠球半径
+      tint: rng()                           // 颜色 / 朝向的随机量
+    });
+  }
+  for (let i = 0; i < (def.trees || []).length; i++) {
+    const t = def.trees[i];
+    addTree(t.x, t.z, t.s || 1, t.type || 'round');
+  }
+
+  let perimeter = Math.PI * 2 * def.roughWidth;
+  for (let i = 0; i < path.length - 1; i++) {
+    perimeter += 2 * Math.hypot(path[i + 1].x - path[i].x, path[i + 1].z - path[i].z);
+  }
+  const forestTarget = Math.round(perimeter / Config.FOREST.spacing);
+  let tries = 0, placed = 0;
+  while (placed < forestTarget && tries < forestTarget * 40) {
+    tries++;
+    const x = Utils.lerp(bounds.minX + 6, bounds.maxX - 6, rng());
+    const z = Utils.lerp(bounds.minZ + 6, bounds.maxZ - 6, rng());
+    const d = distToPath(x, z);
+    if (d < def.roughWidth + Config.FOREST.inner || d > def.roughWidth + Config.FOREST.outer) continue;
+    let crowded = false;
+    for (let i = 0; i < trees.length; i++) {
+      if (Math.hypot(trees[i].x - x, trees[i].z - z) < 3.4) { crowded = true; break; }
+    }
+    if (crowded) continue;
+    addTree(x, z, 0.85 + rng() * 0.65, rng() < 0.6 ? 'pine' : 'round');
+    placed++;
+  }
+
+  const hole = { x: def.hole.x, z: def.hole.z, y: heightAt(def.hole.x, def.hole.z) };
+
+  return {
+    def: def, index: index, bounds: bounds, waterLevel: waterLevel, trees: trees, green: green,
+    tee: { x: def.tee.x, z: def.tee.z, y: teeH },
+    hole: hole,
+    heightAt: heightAt, surfaceAt: surfaceAt, gradientAt: gradientAt, distToPath: distToPath,
+  };
+}
