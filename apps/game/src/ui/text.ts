@@ -6,6 +6,7 @@
  * ========================================================= */
 
 import { HOLES } from "@sunny-golf/levels";
+import { REGION_COUNT } from "../regions";
 
 const RANGE = 1000;
 const INT_TEXT: string[] = [];
@@ -55,4 +56,9 @@ export function cnNumber(n: number): string {
 /** 本轮巡回的洞数文案：九洞。加洞时这里不用改 */
 export function holeCountText(): string {
   return cnNumber(HOLES.length) + "洞";
+}
+
+/** 巡回文案：六地区十八洞。加地区或加洞时这里不用改 */
+export function tourCountText(): string {
+  return cnNumber(REGION_COUNT) + "地区" + cnNumber(HOLES.length) + "洞";
 }

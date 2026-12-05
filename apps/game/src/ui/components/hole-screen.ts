@@ -13,6 +13,7 @@ import type { HolePanelData } from "../types";
 
 const EMPTY: HolePanelData = {
   index: 1,
+  regionName: "",
   name: "",
   par: 3,
   strokes: 0,
@@ -161,12 +162,12 @@ export function createHoleScreen(store: UIStore): HTMLElement {
     (s) => s.holePanel,
     (data) => {
       const d = data ?? EMPTY;
-      kicker.textContent = `第 ${d.index} 洞 · ${d.name} · 标准杆 ${d.par}`;
+      kicker.textContent = `${d.regionName} · 第 ${d.index} 洞 · ${d.name}`;
       title.textContent = d.title;
       strokes.value.textContent = String(d.strokes);
       par.value.textContent = String(d.par);
       total.value.textContent = String(d.total);
-      next.textContent = d.isLast ? "查看总成绩" : "下一洞";
+      next.textContent = d.isLast ? "查看地区成绩" : "下一洞";
 
       // 星级：三颗星逐颗点亮，动画重新放一遍
       const lit = d.stars ?? 0;

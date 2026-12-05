@@ -1,6 +1,7 @@
 import {
   addEnergy,
   applyHoleResult,
+  applyRegionResult,
   type BallMode,
   buyItem,
   type Club,
@@ -10,6 +11,7 @@ import {
   damp,
   ENERGY,
   holeEnergy,
+  holeKey,
   ITEMS,
   type ItemId,
   lerp,
@@ -46,12 +48,20 @@ import { Items } from "./items";
 import { Perf } from "./perf";
 import { getProfile, loadProfile, saveProfile } from "./profile";
 import { Quality } from "./quality";
+import { nextRegion, REGIONS, type RegionDef, regionAt, regionById } from "./regions";
 import { SceneManager } from "./scene";
 import { applySettings, type GameSettings, loadSettings, saveSettings } from "./settings";
 import { SpeedLines } from "./speed-lines";
 import { GameState, type GameStateName } from "./state";
 import { Trail } from "./trail";
-import { type AimOverlayData, byId, type ScopeData, UIManager, type WindPillData } from "./ui";
+import {
+  type AimOverlayData,
+  byId,
+  type RegionCardData,
+  type ScopeData,
+  UIManager,
+  type WindPillData,
+} from "./ui";
 import { Wind } from "./wind";
 
 /* =========================================================
@@ -67,6 +77,10 @@ interface ScoreRecord {
   par: number;
   strokes: number;
   holed: boolean;
+  /** 本洞拿到的星数 */
+  stars: number;
+  /** 本洞拿到的金币 */
+  coins: number;
 }
 
 /** 球洞在球场包里的位置：存档的键是 `${courseId}:${holeIndex}` */
@@ -128,6 +142,7 @@ export interface FeelSnapshot {
 /** 供调试 / 自动化测试读取的状态快照 */
 export interface GameSnapshot {
   state: GameStateName;
+  /** 地区内的洞序号 1..3 */
   hole: number;
   par: number;
   strokes: number;
@@ -140,6 +155,12 @@ export interface GameSnapshot {
   paused: boolean;
   /** 档案里的金币总数 */
   coins: number;
+  /** 地区 id（球场包 id） */
+  region: string;
+  /** 地区名 */
+  regionName: string;
+  /** 巡回里的洞序号 0..17 */
+  tourIndex: number;
 }
 
 export const Game = (() => {
@@ -163,6 +184,8 @@ export const Game = (() => {
   let holeIndex = 0;
   let strokes = 0; // 本洞已用杆数（含罚杆）
   let scores: (ScoreRecord | undefined)[] = []; // 已完成球洞
+  const regionsCompleted = new Set<string>(); // 本轮打完的地区 id
+  let extraCoins = 0; // 本轮额外的金币（惊扰小动物），不计入洞成绩
   let clubId = "driver";
   let time = 0;
   let accumulator = 0; // 物理时间累加器
@@ -171,11 +194,9 @@ export const Game = (() => {
   let ballHidden = false;
   const holeAnim: HoleAnim = { t: 0, fromX: 0, fromY: 0, fromZ: 0 }; // 进洞动画
   let holeAnimating = false;
-  let bestTotal: number | null = null; // 个人最佳总杆数
+  let legacyBest: number | null = null; // 旧版的全局最好成绩（只读，不再写入）
   let holePenalties = 0; // 本洞的罚杆次数
   let holeWaters = 0; // 本洞的落水次数
-  let roundStars = 0; // 本轮的星级合计
-  let roundCoins = 0; // 本轮获得的金币
   let previewDirty = false;
   let frozen = false; // 调试用：冻结主循环，由 advance() 手动推进
   let hudTick = 0;
@@ -232,6 +253,26 @@ export const Game = (() => {
 
   function totalStrokes(): number {
     return completedTotal() + (scores[holeIndex] ? 0 : strokes);
+  }
+
+  /** 本轮（当前这次巡回）的星级合计 */
+  function roundStars(): number {
+    let sum = 0;
+    for (let i = 0; i < scores.length; i++) {
+      const s = scores[i];
+      if (s) sum += s.stars;
+    }
+    return sum;
+  }
+
+  /** 本轮获得的金币合计（洞成绩 + 惊扰小动物的额外奖励） */
+  function roundCoins(): number {
+    let sum = extraCoins;
+    for (let i = 0; i < scores.length; i++) {
+      const s = scores[i];
+      if (s) sum += s.coins;
+    }
+    return sum;
   }
 
   /** 球下方的地面高度（落水区域取水面） */
@@ -476,21 +517,18 @@ export const Game = (() => {
     Effects.burst(o);
   }
 
+  /**
+   * 读旧版的全局最好成绩。
+   * 这个键只读不写：地区巡回的成绩记在档案的 bestByRegion 里，
+   * 旧成绩原样保留，地区选择屏底部还会把它显示出来。
+   */
   function loadBest(): void {
     try {
       const raw = window.localStorage.getItem(Config.RULES.bestStorageKey);
       const n = parseInt(raw ?? "", 10);
-      if (n > 0) bestTotal = n;
+      if (n > 0) legacyBest = n;
     } catch {
       /* 隐私模式等场景下 localStorage 不可用，忽略 */
-    }
-  }
-
-  function saveBest(total: number): void {
-    try {
-      window.localStorage.setItem(Config.RULES.bestStorageKey, String(total));
-    } catch {
-      /* 忽略 */
     }
   }
 
@@ -544,6 +582,11 @@ export const Game = (() => {
       onUseItem: useItemById,
       onBuyItem: buyItemById,
       onRechargeItem: rechargeItemById,
+      onRegionPick: pickRegion,
+      onRegionNext: regionNext,
+      onRegionSelect: backToRegionSelect,
+      onStartMenu: backToStartMenu,
+      onRestartTour: restartTour,
     });
 
     // 启动时读取设置并应用到音效、振动与镜头震动
@@ -568,6 +611,7 @@ export const Game = (() => {
 
     GameState.onChange(onStateChange);
     loadBest();
+    UIManager.setLegacyBest(legacyBest);
     // 档案：启动时读一次，金币与累计星数送到界面
     const profile = loadProfile();
     UIManager.setCoins(profile.coins);
@@ -764,11 +808,13 @@ export const Game = (() => {
     );
     Confetti.update(simDt);
     // 风粒子只在开局后显示：菜单画面必须逐像素不变；盒子以镜头注视点为中心
-    Wind.setPlaying(GameState.current !== S.MENU);
+    // 地区选择屏只是盖在菜单画面上的界面，同样按菜单处理
+    const inMenu = GameState.current === S.MENU || GameState.current === S.REGION_SELECT;
+    Wind.setPlaying(!inMenu);
     // 小动物同理：菜单状态既不显示也不更新
-    Animals.setPlaying(GameState.current !== S.MENU);
+    Animals.setPlaying(!inMenu);
     // 点缀物（草丛、花、灌木）同理：菜单画面必须逐像素不变
-    Decor.setPlaying(GameState.current !== S.MENU);
+    Decor.setPlaying(!inMenu);
     Wind.update(
       simDt,
       SceneManager.camera,
@@ -1233,47 +1279,145 @@ export const Game = (() => {
     );
     CameraController.snap();
 
-    UIManager.setHoleInfo(index + 1, course.def.par);
+    const region = regionAt(index);
+    UIManager.setHoleInfo(region.name, index - region.startHole + 1, course.def.par);
     UIManager.setStrokes(0, totalStrokes());
     UIManager.setPower(0);
     syncGear();
     return course;
   }
 
+  /* =========================================================
+   * 地区巡回：菜单 → 地区选择 → 一个地区三洞 → 地区总结算
+   * ========================================================= */
+
+  /** 地区清单（界面用）：星数与最好成绩都来自档案 */
+  function regionCards(): RegionCardData[] {
+    const profile = getProfile();
+    const best = profile.bestByRegion ?? {};
+    const out: RegionCardData[] = [];
+    for (let i = 0; i < REGIONS.length; i++) {
+      const region = REGIONS[i];
+      let stars = 0;
+      for (let j = 0; j < region.holeCount; j++) {
+        const rec = profile.holes[holeKey(region.id, j)];
+        if (rec) stars += rec.stars;
+      }
+      const b = best[region.id];
+      out.push({
+        id: region.id,
+        name: region.name,
+        holeCount: region.holeCount,
+        stars: stars,
+        best: typeof b === "number" ? b : null,
+        color: region.color,
+      });
+    }
+    return out;
+  }
+
+  /** 把最新的地区成绩送到界面 */
+  function refreshRegionCards(): void {
+    UIManager.setRegions(regionCards());
+  }
+
+  /** 打开地区选择屏（从菜单进来） */
+  function openRegionSelect(): void {
+    if (!GameState.go(S.REGION_SELECT)) return;
+    UIManager.setScreen("start", false);
+    UIManager.setScreen("hole", false);
+    UIManager.setScreen("summary", false);
+    UIManager.setScreen("regionSummary", false);
+    UIManager.setScreen("regionSelect", true);
+    UIManager.setHudVisible(false);
+    refreshRegionCards();
+  }
+
+  /** 回到地区选择屏（地区结算里点「回到地区选择」） */
+  function backToRegionSelect(): void {
+    if (!GameState.go(S.REGION_SELECT)) return;
+    UIManager.setScreen("summary", false);
+    UIManager.setScreen("regionSummary", false);
+    UIManager.setScreen("regionSelect", true);
+    UIManager.setHudVisible(false);
+    refreshRegionCards();
+  }
+
+  /** 回到开始界面 */
+  function backToStartMenu(): void {
+    if (!GameState.go(S.MENU)) return;
+    UIManager.setScreen("regionSelect", false);
+    UIManager.setScreen("start", true);
+    UIManager.setHudVisible(false);
+  }
+
+  /** 选一个地区开始打 */
+  function pickRegion(id: string): void {
+    const region = regionById(id);
+    if (!region) return;
+    startRegion(region);
+  }
+
+  /** 进入一个地区：从该地区的第一洞开始 */
+  function startRegion(region: RegionDef): void {
+    UIManager.setScreen("regionSelect", false);
+    UIManager.setScreen("regionSummary", false);
+    UIManager.setScreen("summary", false);
+    UIManager.setHudVisible(true);
+    loadHole(region.startHole);
+    beginTurn(); // 里面会迁移到 aiming
+    UIManager.toast(
+      region.name + " · 第 1 洞",
+      course.def.name + " · 标准杆 " + course.def.par,
+      "info",
+      2400,
+    );
+  }
+
+  /** 开始挥杆：先进入地区选择屏 */
   function startGame(): void {
     AudioManager.unlock();
     scores = [];
-    resetRound();
-    UIManager.setScreen("start", false);
-    UIManager.setHudVisible(true);
-    loadHole(0);
-    beginTurn();
-    UIManager.toast("第 1 洞", course.def.name + " · 标准杆 " + course.def.par, "info", 2400);
+    extraCoins = 0;
+    regionsCompleted.clear();
+    openRegionSelect();
   }
 
+  /** 暂停面板的「重新开始」：重打当前地区（从该地区第一洞开始） */
   function restart(): void {
+    const region = regionAt(holeIndex);
+    // 合法迁移：对局中的状态 → nextHole（切洞）→ aiming
+    if (!GameState.go(S.NEXT_HOLE)) return;
     InputController.cancelAll();
     paused = false;
-    UIManager.setScreen("summary", false);
     UIManager.setScreen("pause", false);
     UIManager.setScreen("help", false);
     UIManager.setScreen("hole", false);
+    UIManager.setScreen("summary", false);
+    UIManager.setScreen("regionSummary", false);
     UIManager.setScreen("start", false);
+    UIManager.setScreen("regionSelect", false);
     UIManager.hideToast();
     UIManager.setHudVisible(true);
-    scores = [];
-    resetRound();
-    GameState.force(S.NEXT_HOLE); // 跳出当前流程
+    // 重打当前地区：本地区三洞的成绩清掉，从第一洞重来
+    for (let i = 0; i < region.holeCount; i++) scores[region.startHole + i] = undefined;
+    regionsCompleted.delete(region.id);
+    extraCoins = 0;
     Items.clear();
-    loadHole(0); // loadHole 内部会清空定时器
+    loadHole(region.startHole); // loadHole 内部会清空定时器
     beginTurn();
-    UIManager.toast("第 1 洞", course.def.name + " · 标准杆 " + course.def.par, "info", 2400);
+    UIManager.toast("重新开始", region.name + " · 第 1 洞", "info", 2400);
   }
 
-  /** 新的一轮：本轮的星级与金币重新计数；连击跨轮保留（历史最长在档案里） */
-  function resetRound(): void {
-    roundStars = 0;
-    roundCoins = 0;
+  /** 总成绩页的「再打一轮」：清空本轮，从第一个地区重新开始 */
+  function restartTour(): void {
+    if (!GameState.is(S.GAME_OVER)) return;
+    scores = [];
+    extraCoins = 0;
+    regionsCompleted.clear();
+    UIManager.setScreen("summary", false);
+    UIManager.setScreen("regionSummary", false);
+    startRegion(REGIONS[0]);
   }
 
   /** 根据距离和地面推荐球杆 */
@@ -1753,7 +1897,7 @@ export const Game = (() => {
     profile.coins += REWARD.animal;
     profile.stats.animals += 1;
     saveProfile();
-    roundCoins += REWARD.animal;
+    extraCoins += REWARD.animal;
     UIManager.setCoins(profile.coins);
     UIManager.toast(ANIMAL_LABEL[kind] + "受惊！", "+" + REWARD.animal + " 金币", "good", 1500);
     // 鸭子扑水：溅起一小片水花
@@ -1876,7 +2020,15 @@ export const Game = (() => {
   /** 本洞结束（进洞或达到杆数上限）：记录成绩、结算奖励并弹出单洞面板 */
   function finishHole(holed: boolean): void {
     const def = course.def;
-    scores[holeIndex] = { name: def.name, par: def.par, strokes: strokes, holed: holed };
+    const region = regionAt(holeIndex);
+    scores[holeIndex] = {
+      name: def.name,
+      par: def.par,
+      strokes: strokes,
+      holed: holed,
+      stars: 0,
+      coins: 0,
+    };
     UIManager.setStrokes(strokes, totalStrokes());
     UIManager.setHint("", false);
     aim.power = 0; // 本洞结束，力度条归零，避免残留上一杆的力度
@@ -1899,20 +2051,25 @@ export const Game = (() => {
     if (gain > 0) addEnergy(getProfile(), gain);
     saveProfile();
     syncGear();
-    roundStars += outcome.stars;
-    roundCoins += outcome.coins;
+    // 本洞的星数与金币记进成绩表（本轮的合计由成绩表求和得到）
+    const record = scores[holeIndex];
+    if (record) {
+      record.stars = outcome.stars;
+      record.coins = outcome.coins;
+    }
     UIManager.setCoins(outcome.totalCoins);
     UIManager.setTotalStars(outcome.totalStars);
 
     GameState.go(S.HOLE_SUMMARY);
     UIManager.showHolePanel({
-      index: holeIndex + 1,
+      index: holeIndex - region.startHole + 1,
+      regionName: region.name,
       name: def.name,
       par: def.par,
       strokes: strokes,
       title: scoreTitle(strokes, def.par, holed),
       total: totalStrokes(),
-      isLast: holeIndex === HOLES.length - 1,
+      isLast: holeIndex >= region.startHole + region.holeCount - 1,
       stars: outcome.stars,
       coins: outcome.reward,
       newRecord: outcome.newRecord,
@@ -1920,13 +2077,14 @@ export const Game = (() => {
     });
   }
 
-  /** 进入下一洞；最后一洞则进入总结算 */
+  /** 进入下一洞；本地区最后一洞则进入地区结算 */
   function nextHole(): void {
     if (!GameState.is(S.HOLE_SUMMARY)) return;
     GameState.go(S.NEXT_HOLE);
     UIManager.setScreen("hole", false);
-    if (holeIndex >= HOLES.length - 1) {
-      gameOver();
+    const region = regionAt(holeIndex);
+    if (holeIndex >= region.startHole + region.holeCount - 1) {
+      regionOver();
       return;
     }
     UIManager.fade(true);
@@ -1946,11 +2104,75 @@ export const Game = (() => {
     );
   }
 
-  function gameOver(): void {
+  /** 一个地区的三洞打完：出地区总结算 */
+  function regionOver(): void {
     GameState.go(S.GAME_OVER);
+    const region = regionAt(holeIndex);
     const rows: { name: string; par: number; strokes: number; diff: number; tag: string }[] = [];
-    let total = 0,
-      parTotal = 0;
+    let total = 0;
+    let parTotal = 0;
+    let stars = 0;
+    let coins = 0;
+    for (let i = 0; i < region.holeCount; i++) {
+      const s = scores[region.startHole + i];
+      if (!s) continue;
+      total += s.strokes;
+      parTotal += s.par;
+      stars += s.stars;
+      coins += s.coins;
+      rows.push({
+        name: s.name,
+        par: s.par,
+        strokes: s.strokes,
+        diff: s.strokes - s.par,
+        tag: scoreTag(s.strokes, s.par, s.holed),
+      });
+    }
+    // 地区最好成绩入档：只有更低才覆盖（core 的纯规则）
+    const profile = getProfile();
+    const outcome = applyRegionResult(profile, region.id, total);
+    saveProfile();
+    regionsCompleted.add(region.id);
+    const bestText = outcome.newRecord ? "刷新本地区最佳！" : "本地区最佳：" + outcome.best + " 杆";
+    // 六个地区都打完：主按钮变成「查看总成绩」
+    const allDone = regionsCompleted.size >= REGIONS.length;
+    UIManager.showRegionSummary({
+      regionName: region.name,
+      holeCount: region.holeCount,
+      rows: rows,
+      total: total,
+      parTotal: parTotal,
+      diff: total - parTotal,
+      bestText: bestText,
+      stars: stars,
+      coins: coins,
+      streak: profile.stats.streak,
+      nextLabel: allDone ? "查看总成绩" : "下一地区",
+    });
+    refreshRegionCards();
+    AudioManager.play("fanfare");
+  }
+
+  /** 地区结算的主按钮：下一个地区 / 查看总成绩 */
+  function regionNext(): void {
+    if (!GameState.is(S.GAME_OVER)) return;
+    if (regionsCompleted.size >= REGIONS.length) {
+      showTourSummary();
+      return;
+    }
+    const next = nextRegion(regionAt(holeIndex).id);
+    if (!next) {
+      backToRegionSelect();
+      return;
+    }
+    startRegion(next);
+  }
+
+  /** 一轮巡回打完：总成绩（旧版的全局最好成绩只读展示，不再写入） */
+  function showTourSummary(): void {
+    const rows: { name: string; par: number; strokes: number; diff: number; tag: string }[] = [];
+    let total = 0;
+    let parTotal = 0;
     for (let i = 0; i < scores.length; i++) {
       const s = scores[i];
       if (!s) continue;
@@ -1964,15 +2186,6 @@ export const Game = (() => {
         tag: scoreTag(s.strokes, s.par, s.holed),
       });
     }
-    const diff = total - parTotal;
-    let bestText: string;
-    if (bestTotal === null || total < bestTotal) {
-      bestTotal = total;
-      saveBest(total);
-      bestText = "刷新个人最佳！";
-    } else {
-      bestText = "个人最佳：" + bestTotal + " 杆";
-    }
     // 完成一轮：档案里的轮数加一
     const profile = getProfile();
     profile.stats.rounds += 1;
@@ -1981,13 +2194,12 @@ export const Game = (() => {
       rows: rows,
       total: total,
       parTotal: parTotal,
-      diff: diff,
-      bestText: bestText,
-      stars: roundStars,
-      coins: roundCoins,
+      diff: total - parTotal,
+      bestText: legacyBest === null ? "旧版巡回最佳 —" : "旧版巡回最佳 " + legacyBest + " 杆",
+      stars: roundStars(),
+      coins: roundCoins(),
       streak: profile.stats.streak,
     });
-    AudioManager.play("fanfare");
   }
 
   /* ---------- 渲染基线 / 性能测试用的调试钩子 ---------- */
@@ -2116,9 +2328,10 @@ export const Game = (() => {
   /** 供调试 / 自动化测试读取的状态快照 */
   function getSnapshot(): GameSnapshot {
     const b = BallPhysics.ball;
+    const region = regionAt(holeIndex);
     return {
       state: GameState.current,
-      hole: holeIndex + 1,
+      hole: holeIndex - region.startHole + 1,
       par: course.def.par,
       strokes: strokes,
       total: totalStrokes(),
@@ -2129,6 +2342,9 @@ export const Game = (() => {
       view: CameraController.mode,
       paused: paused,
       coins: getProfile().coins,
+      region: region.id,
+      regionName: region.name,
+      tourIndex: holeIndex,
     };
   }
 
@@ -2143,6 +2359,13 @@ export const Game = (() => {
       aimEnd: aimEnd,
       hit: hit,
       loadHole: loadHole,
+      /** 跳到某个地区的某一洞（holeIndex 是地区内的序号，从 0 起） */
+      loadRegion: (packId: string, holeIndex: number) => {
+        const region = regionById(packId);
+        if (!region) return null;
+        const index = region.startHole + Math.max(0, Math.min(region.holeCount - 1, holeIndex));
+        return loadHole(index);
+      },
       beginTurn: beginTurn,
       selectClub: selectClub,
       setPaused: setPaused,

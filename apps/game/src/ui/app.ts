@@ -4,6 +4,8 @@ import { createHelpScreen } from "./components/help-screen";
 import { createHoleScreen } from "./components/hole-screen";
 import { createHud } from "./components/hud";
 import { createPauseScreen } from "./components/pause-screen";
+import { createRegionSelectScreen } from "./components/region-select";
+import { createRegionSummaryScreen } from "./components/region-summary";
 import { createStartScreen } from "./components/start-screen";
 import { createSummaryScreen } from "./components/summary-screen";
 import { createToast } from "./components/toast";
@@ -23,5 +25,7 @@ export function createApp(root: HTMLElement, store: UIStore, hot: Hot): void {
     createHelpScreen(store),
     createHoleScreen(store),
     createSummaryScreen(store),
+    createRegionSelectScreen(store),
+    createRegionSummaryScreen(store),
   );
 }

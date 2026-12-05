@@ -3,6 +3,8 @@ import { createStore, type Store } from "@sunny-golf/ui";
 import { Haptics } from "../haptics";
 import type {
   HolePanelData,
+  RegionCardData,
+  RegionSummaryData,
   ScreenName,
   SummaryData,
   ToastData,
@@ -24,7 +26,8 @@ const CLUB_HINTS: Record<string, string> = { driver: "远距", iron: "高抛", p
 export interface UIState {
   handlers: UIHandlers | null;
   hudVisible: boolean;
-  hole: { index: number; par: number };
+  /** 当前洞：地区名、地区内的洞序号与标准杆 */
+  hole: { index: number; par: number; region: string };
   clubs: ClubOption[];
   clubId: string;
   clubEnabled: boolean;
@@ -60,6 +63,11 @@ export interface UIState {
   screens: Record<ScreenName, boolean>;
   holePanel: HolePanelData | null;
   summary: SummaryData | null;
+  /** 地区选择屏的卡片数据 */
+  regions: RegionCardData[];
+  /** 旧版的全局最好成绩（只读） */
+  legacyBest: number | null;
+  regionSummary: RegionSummaryData | null;
   toast: ToastData | null;
   flash: { id: number; color: string } | null;
   fade: boolean;
@@ -71,7 +79,7 @@ export function createUIStore(): UIStore {
   return createStore<UIState>({
     handlers: null,
     hudVisible: false,
-    hole: { index: 1, par: 3 },
+    hole: { index: 1, par: 3, region: "" },
     clubs: CLUBS.map((club) => ({
       id: club.id,
       name: club.name,
@@ -96,9 +104,20 @@ export function createUIStore(): UIStore {
     scopeActive: false,
     mulliganReady: false,
     gearEnabled: false,
-    screens: { start: false, pause: false, help: false, hole: false, summary: false },
+    screens: {
+      start: false,
+      pause: false,
+      help: false,
+      hole: false,
+      summary: false,
+      regionSelect: false,
+      regionSummary: false,
+    },
     holePanel: null,
     summary: null,
+    regions: [],
+    legacyBest: null,
+    regionSummary: null,
     toast: null,
     flash: null,
     fade: false,

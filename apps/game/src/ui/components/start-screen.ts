@@ -1,6 +1,6 @@
 import { createButton, createGlassCard, createScreen, h, icon } from "@sunny-golf/ui";
 import type { UIStore } from "../store";
-import { holeCountText } from "../text";
+import { tourCountText } from "../text";
 
 const STEPS: ReadonlyArray<readonly [string, string]> = [
   ["瞄准", "在上半屏左右拖动，转动视角对准球洞"],
@@ -81,7 +81,7 @@ export function createStartScreen(store: UIStore): HTMLElement {
             class:
               "mt-2.5 mb-5 text-[14px] font-extrabold tracking-[.12em] text-white text-shadow-soft short-landscape:mt-1.5 short-landscape:mb-0 landscape:whitespace-nowrap",
           },
-          holeCountText() + "巡回 · 触控挥杆 · 真实弹道",
+          tourCountText() + " · 触控挥杆 · 真实弹道",
         ),
       ),
       createGlassCard({

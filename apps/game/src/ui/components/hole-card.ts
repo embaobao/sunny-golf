@@ -44,9 +44,21 @@ function createStat(
   );
 }
 
-/** 左上角信息卡：洞号、标准杆、本洞 / 总计 / 距洞 */
+/** 左上角信息卡：地区与洞号、标准杆、本洞 / 总计 / 距洞 */
 export function createHoleCard(store: UIStore, hot: Hot): HTMLElement {
-  const hole = h("span");
+  // 地区名用小字，洞号用大字：竖屏窄机上这一行才放得下
+  const region = h("span", { class: "text-[12px] font-bold text-ink-soft" });
+  const hole = h("span", { class: "text-[15px] leading-[1.25] font-extrabold" });
+  const label = h(
+    "span",
+    {
+      class: "flex items-baseline gap-1 whitespace-nowrap",
+      dataset: { slot: "hole-label" },
+    },
+    region,
+    h("span", { class: "text-[12px] text-ink-soft" }, " · "),
+    hole,
+  );
   const par = h("b", { class: "text-[14px] text-ink" });
   const el = h(
     "div",
@@ -59,9 +71,9 @@ export function createHoleCard(store: UIStore, hot: Hot): HTMLElement {
       "div",
       {
         class:
-          "flex items-baseline gap-2 text-[17px] font-extrabold tracking-[.02em] whitespace-nowrap",
+          "flex items-baseline gap-2 text-[15px] font-extrabold tracking-[.02em] whitespace-nowrap",
       },
-      hole,
+      label,
       h("span", { class: "text-[12px] font-bold text-ink-soft" }, "标准杆 ", par),
     ),
     h(
@@ -75,6 +87,7 @@ export function createHoleCard(store: UIStore, hot: Hot): HTMLElement {
   store.watch(
     (s) => s.hole,
     (info) => {
+      region.textContent = info.region;
       hole.textContent = `第 ${info.index} 洞`;
       par.textContent = String(info.par);
     },

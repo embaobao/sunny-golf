@@ -4,15 +4,17 @@
  *    避免"球还在飞 UI 已经切洞"之类的状态错乱。
  *
  *    主流程：
- *    menu → aiming → charging → ballFlying ⇄ ballRolling
+ *    menu → regionSelect → aiming → charging → ballFlying ⇄ ballRolling
  *          → holed → holeSummary → nextHole → aiming … → gameOver
  *          （落水 / 出界会进入 penalty，再回到 aiming）
+ *    gameOver 是地区结算：可以回地区选择（regionSelect），也可以直接打下一个地区（aiming）。
  * ========================================================= */
 
 /** 全部状态名 */
 const S = {
   BOOT: "boot",
   MENU: "menu",
+  REGION_SELECT: "regionSelect",
   AIMING: "aiming",
   CHARGING: "charging",
   BALL_FLYING: "ballFlying",
@@ -43,16 +45,19 @@ export const GameState = (() => {
   /** 允许的状态迁移表 */
   const TRANSITIONS: Record<GameStateName, GameStateName[]> = {
     boot: ["menu"],
-    menu: ["aiming"],
-    aiming: ["charging"],
-    charging: ["aiming", "ballFlying", "ballRolling"],
-    ballFlying: ["ballRolling", "holed", "penalty", "aiming", "holeSummary"],
-    ballRolling: ["ballFlying", "holed", "penalty", "aiming", "holeSummary"],
-    penalty: ["aiming", "holeSummary"],
-    holed: ["holeSummary"],
+    menu: ["regionSelect"],
+    regionSelect: ["aiming", "menu"],
+    // nextHole 是"切洞中"：暂停面板的"重新开始"（重打当前地区）也走这条路，
+    // 所以各个对局中的状态都能合法地切到它。
+    aiming: ["charging", "nextHole"],
+    charging: ["aiming", "ballFlying", "ballRolling", "nextHole"],
+    ballFlying: ["ballRolling", "holed", "penalty", "aiming", "holeSummary", "nextHole"],
+    ballRolling: ["ballFlying", "holed", "penalty", "aiming", "holeSummary", "nextHole"],
+    penalty: ["aiming", "holeSummary", "nextHole"],
+    holed: ["holeSummary", "nextHole"],
     holeSummary: ["nextHole"],
     nextHole: ["aiming", "gameOver"],
-    gameOver: ["aiming"],
+    gameOver: ["aiming", "regionSelect"],
   };
 
   let current: GameStateName = S.BOOT;

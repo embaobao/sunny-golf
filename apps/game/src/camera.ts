@@ -149,8 +149,8 @@ export const CameraController = (() => {
     tUp.set(0, 1, 0);
     focus.copy(b);
 
-    if (st === S.MENU) {
-      /* 开始界面：绕发球台缓慢环绕，展示球场 */
+    if (st === S.MENU || st === S.REGION_SELECT) {
+      /* 开始界面与地区选择屏：绕发球台缓慢环绕，展示球场 */
       orbit += dt * 0.1;
       yawTarget = orbit;
       focus.y += 2;
@@ -179,7 +179,7 @@ export const CameraController = (() => {
       lookAhead = C.lookAhead;
     }
 
-    if (mode === "top" && st !== S.MENU) {
+    if (mode === "top" && st !== S.MENU && st !== S.REGION_SELECT) {
       /* 俯视：取球与洞的中点作为画面中心，并算出让两者同时入画所需的高度 */
       const hx = ctx.hole.x - b.x,
         hz = ctx.hole.z - b.z;

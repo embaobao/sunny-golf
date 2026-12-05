@@ -1,6 +1,13 @@
 import type { HoleReward, ItemId } from "@sunny-golf/core";
 
-export type ScreenName = "start" | "pause" | "help" | "hole" | "summary";
+export type ScreenName =
+  | "start"
+  | "pause"
+  | "help"
+  | "hole"
+  | "summary"
+  | "regionSelect"
+  | "regionSummary";
 export type ToastTone = "info" | "good" | "bad";
 export type ViewMode = "follow" | "top";
 
@@ -27,11 +34,24 @@ export interface UIHandlers {
   onBuyItem(id: ItemId): void;
   /** 暂停面板里用能量给道具充能 */
   onRechargeItem(id: ItemId): void;
+  /** 地区选择屏：选一个地区开始打 */
+  onRegionPick(id: string): void;
+  /** 地区结算的主按钮：下一个地区（或查看总成绩） */
+  onRegionNext(): void;
+  /** 回到地区选择屏 */
+  onRegionSelect(): void;
+  /** 回到开始界面 */
+  onStartMenu(): void;
+  /** 总成绩页：重新开一轮 */
+  onRestartTour(): void;
 }
 
 /** 单洞成绩面板的数据 */
 export interface HolePanelData {
+  /** 地区内的洞序号 1..3 */
   index: number;
+  /** 地区名 */
+  regionName: string;
   name: string;
   par: number;
   strokes: number;
@@ -46,6 +66,22 @@ export interface HolePanelData {
   newRecord?: boolean;
   /** 本洞之后的连击 */
   streak?: number;
+}
+
+/** 地区选择屏的一张卡片 */
+export interface RegionCardData {
+  /** 地区 id（球场包 id） */
+  id: string;
+  /** 地区名 */
+  name: string;
+  /** 地区里的洞数 */
+  holeCount: number;
+  /** 该地区累计拿到的星数 */
+  stars: number;
+  /** 该地区的最好总杆数；还没打过时是 null */
+  best: number | null;
+  /** 主题色：卡片上的色块 */
+  color: string;
 }
 
 export interface SummaryRow {
@@ -69,6 +105,28 @@ export interface SummaryData {
   coins?: number;
   /** 当前连击 */
   streak?: number;
+}
+
+/** 地区总结算面板的数据 */
+export interface RegionSummaryData {
+  /** 地区名 */
+  regionName: string;
+  /** 地区里的洞数 */
+  holeCount: number;
+  rows: SummaryRow[];
+  total: number;
+  parTotal: number;
+  diff: number;
+  /** 地区最好成绩的文案 */
+  bestText: string;
+  /** 本地区的星级合计 */
+  stars: number;
+  /** 本地区获得的金币 */
+  coins: number;
+  /** 当前连击 */
+  streak: number;
+  /** 主按钮文案：「下一地区」或「查看总成绩」 */
+  nextLabel: string;
 }
 
 export interface ToastData {

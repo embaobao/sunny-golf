@@ -7,6 +7,8 @@ import { createUIStore } from "./store";
 import type {
   AimOverlayData,
   HolePanelData,
+  RegionCardData,
+  RegionSummaryData,
   ScopeData,
   ScreenName,
   SummaryData,
@@ -48,8 +50,8 @@ export const UIManager = (() => {
     store.setState({ hudVisible: visible });
   }
 
-  function setHoleInfo(index: number, par: number) {
-    store.setState({ hole: { index, par } });
+  function setHoleInfo(region: string, index: number, par: number) {
+    store.setState({ hole: { index, par, region } });
   }
 
   function setStrokes(strokes: number, total: number) {
@@ -194,6 +196,24 @@ export const UIManager = (() => {
     store.setState((s) => ({ summary: d, screens: { ...s.screens, summary: true } }));
   }
 
+  /** 地区选择屏的卡片数据 */
+  function setRegions(regions: RegionCardData[]) {
+    store.setState({ regions });
+  }
+
+  /** 旧版的全局最好成绩（只读，不再写入） */
+  function setLegacyBest(best: number | null) {
+    store.setState({ legacyBest: best });
+  }
+
+  /** 地区总结算面板 */
+  function showRegionSummary(d: RegionSummaryData) {
+    store.setState((s) => ({
+      regionSummary: d,
+      screens: { ...s.screens, regionSummary: true },
+    }));
+  }
+
   return {
     init,
     bind,
@@ -229,6 +249,9 @@ export const UIManager = (() => {
     setScreen,
     showHolePanel,
     showSummary,
+    setRegions,
+    setLegacyBest,
+    showRegionSummary,
     setBootStatus,
     bootDone,
     bootError,
