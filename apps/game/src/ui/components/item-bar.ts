@@ -6,9 +6,10 @@ import type { UIStore } from "../store";
  * HUD 道具栏：能量格 + 超级击球 + 三个道具按钮
  *     · 能量格是 5 个小圆点，满格时点亮；
  *     · 超级击球在能量满 5 格时可点，点亮表示"下一杆生效"；
- *     · 道具按钮右上角是库存角标，没有库存时禁用。
+ *     · 道具按钮右上角是库存角标，没有库存时禁用（已经点亮的除外，点亮时要能取消）。
  *     所有按钮都保证 44px 以上的触控目标；文字写死行高，
  *     不依赖字体默认行高（Linux 与 Windows 的中文字体度量不同）。
+ *     禁用的按钮保留指针事件：否则触摸会漏到画布上，变成一次误触的蓄力。
  * ========================================================= */
 
 /** 按钮上显示的短名字：完整名字在暂停面板里 */
@@ -20,11 +21,11 @@ const SHORT: Record<ItemId, string> = {
 
 /** 道具按钮的统一样式 */
 const ITEM_CLASS =
-  "pointer-events-auto relative flex h-[44px] min-w-[48px] cursor-pointer items-center justify-center " +
+  "pointer-events-auto relative flex h-[44px] min-w-[48px] max-[350px]:min-w-[44px] cursor-pointer items-center justify-center " +
   "rounded-xl border border-glass-line bg-white/72 px-[9px] text-[12px] leading-[1.2] font-black text-ink " +
   "shadow-glass transition-[transform,background-color,box-shadow] duration-150 outline-none " +
   "hover:bg-white/85 active:scale-95 focus-visible:ring-3 focus-visible:ring-white/80 " +
-  "disabled:pointer-events-none disabled:opacity-45 data-[on=true]:bg-accent data-[on=true]:text-white";
+  "disabled:cursor-default disabled:opacity-45 data-[on=true]:bg-accent data-[on=true]:text-white";
 
 /** 库存角标 */
 function createBadge(id: ItemId): HTMLElement {
@@ -66,11 +67,11 @@ export function createItemBar(store: UIStore): HTMLElement {
     {
       type: "button",
       class:
-        "pointer-events-auto flex h-[44px] min-w-[64px] cursor-pointer items-center justify-center " +
+        "pointer-events-auto flex h-[44px] min-w-[64px] max-[350px]:min-w-[56px] cursor-pointer items-center justify-center " +
         "rounded-xl border border-glass-line bg-white/72 px-[10px] text-[12px] leading-[1.2] font-black " +
         "whitespace-nowrap text-ink shadow-glass transition-[transform,background-color,box-shadow] duration-150 " +
         "outline-none hover:bg-white/85 active:scale-95 focus-visible:ring-3 focus-visible:ring-white/80 " +
-        "disabled:pointer-events-none disabled:opacity-45 data-[on=true]:border-accent data-[on=true]:bg-accent " +
+        "disabled:cursor-default disabled:opacity-45 data-[on=true]:border-accent data-[on=true]:bg-accent " +
         "data-[on=true]:text-white",
       dataset: { slot: "super-button", on: "false" },
       "aria-pressed": "false",
@@ -105,7 +106,7 @@ export function createItemBar(store: UIStore): HTMLElement {
   const el = h(
     "div",
     {
-      class: "pointer-events-none flex items-center gap-2",
+      class: "pointer-events-none flex items-center gap-2 max-[350px]:gap-1",
       dataset: { slot: "item-bar" },
     },
     gauge,
@@ -175,29 +176,35 @@ export function createItemBar(store: UIStore): HTMLElement {
     },
   );
 
-  let shownMulligan = false;
+  /*
+   * 道具按钮的可用性：道具栏可操作，且库存大于 0 或已经点亮。
+   * 点亮时不能禁用：用掉最后一个库存后还要点得到，才能取消。
+   */
   store.watch(
-    (s) => s.mulliganReady,
-    (on) => {
-      if (on === shownMulligan) return;
-      shownMulligan = on;
-      const button = buttons.get("mulligan");
-      if (button) button.disabled = !on;
-    },
-  );
-
-  /* 道具按钮的可用性：库存大于 0 且道具栏可操作 */
-  store.watch(
-    (s) => s.gearEnabled && s.items,
-    (ready) => {
-      const items = store.getState().items;
+    (s) =>
+      s.gearEnabled +
+      "/" +
+      s.items.mulligan +
+      "/" +
+      s.items.magnet +
+      "/" +
+      s.items.scope +
+      "/" +
+      s.magnetArmed +
+      "/" +
+      s.scopeActive +
+      "/" +
+      s.mulliganReady,
+    () => {
+      const s = store.getState();
       for (const id of ids) {
         const button = buttons.get(id);
         if (!button) continue;
         if (id === "mulligan") {
-          button.disabled = !ready || !store.getState().mulliganReady;
+          button.disabled = !s.gearEnabled || !s.mulliganReady;
         } else {
-          button.disabled = !ready || items[id] <= 0;
+          const lit = id === "magnet" ? s.magnetArmed : s.scopeActive;
+          button.disabled = !s.gearEnabled || (!lit && s.items[id] <= 0);
         }
       }
     },
@@ -205,9 +212,10 @@ export function createItemBar(store: UIStore): HTMLElement {
 
   /* 超级击球：能量满 5 格才可点 */
   store.watch(
-    (s) => s.gearEnabled && s.energy,
-    (ready) => {
-      superButton.disabled = !ready || store.getState().energy < ENERGY.max;
+    (s) => s.gearEnabled + "/" + s.energy,
+    () => {
+      const s = store.getState();
+      superButton.disabled = !s.gearEnabled || s.energy < ENERGY.max;
     },
   );
 
