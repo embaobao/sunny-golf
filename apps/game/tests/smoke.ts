@@ -888,7 +888,8 @@ const scope = await page.evaluate(() => {
   d.items.grantItem("scope", 1);
   const stockBefore = d.items.stock("scope");
   d.items.use("scope");
-  d.advance(6, 1 / 60);
+  // 搜索分帧进行：10 帧以内出结果
+  d.advance(30, 1 / 60);
   const mark = document.querySelector('[data-slot="scope-mark"]');
   return {
     on: d.items.scopeOn(),
@@ -915,6 +916,94 @@ expect(
   "建议力度标记应带旋转角，实际 " + scope.markTransform,
 );
 expect(scope.litButton === "true", "瞄准镜按钮点亮表示已激活");
+
+/* ---------- 瞄准镜：建议力度与穷举对照、过期重算、击球后收起 ---------- */
+const scopeQuality = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  const mark = document.querySelector('[data-slot="scope-mark"]');
+  /** 穷举 200 个力度：有没有能进洞的、离洞最近的非罚杆停球点 */
+  const reference = () => {
+    let dist = Infinity;
+    let holed = false;
+    for (let i = 1; i <= 200; i++) {
+      const r = d.items.probe(i / 200);
+      if (r.result === "holed") holed = true;
+      else if (r.result !== "water" && r.result !== "ob" && r.dist < dist) dist = r.dist;
+    }
+    return { dist: dist, holed: holed };
+  };
+  /** 建议力度本身：进洞，或者与穷举最优相差不超过 0.5 m */
+  const quality = () => {
+    const ref = reference();
+    const power = d.items.scopePower();
+    const shot = d.items.probe(power);
+    return {
+      power: power,
+      result: shot.result,
+      dist: shot.dist,
+      best: ref.dist,
+      bestHoled: ref.holed,
+      ok: power > 0 && (shot.result === "holed" || shot.dist <= ref.dist + 0.5),
+    };
+  };
+  d.freeze(true);
+  d.loadHole(0);
+  G.GameState.force("aiming");
+  d.beginTurn();
+  d.items.grantItem("scope", 1);
+  d.items.use("scope");
+  d.advance(30, 1 / 60);
+  const plain = quality();
+
+  // 超级击球：出球速度变了，建议必须重算
+  d.items.setEnergy(5);
+  d.items.toggleSuper();
+  d.advance(30, 1 / 60);
+  const withSuper = quality();
+  d.items.toggleSuper();
+
+  // 球位变了（同一支球杆也要重算）
+  const c = d.course;
+  const hole = c.hole;
+  const b = G.BallPhysics.ball;
+  b.x = b.px = hole.x - 9;
+  b.z = b.pz = hole.z + 1;
+  b.y = b.py = c.heightAt(b.x, b.z) + G.Config.PHYSICS.ballRadius;
+  b.vx = 0;
+  b.vy = 0;
+  b.vz = 0;
+  b.mode = "rest";
+  b.result = "";
+  G.GameState.force("aiming");
+  d.beginTurn();
+  d.advance(30, 1 / 60);
+  const moved = quality();
+
+  // 击球后建议标记要收起
+  d.aimStart(320, 500);
+  d.aimMove(320, 500 + G.InputController.maxPullPx() * 0.5);
+  d.aimEnd();
+  d.advance(20, 1 / 60);
+  const flying = {
+    state: G.Game.getSnapshot().state,
+    markOn: mark?.getAttribute("data-on") ?? null,
+  };
+  return { plain: plain, withSuper: withSuper, moved: moved, flying: flying };
+});
+expect(
+  scopeQuality.plain.ok,
+  "瞄准镜建议应进洞或与穷举最优相差不超过 0.5 m，实际 " + JSON.stringify(scopeQuality.plain),
+);
+expect(
+  scopeQuality.withSuper.ok,
+  "超级击球待发时建议应重算，实际 " + JSON.stringify(scopeQuality.withSuper),
+);
+expect(scopeQuality.moved.ok, "球位变化后建议应重算，实际 " + JSON.stringify(scopeQuality.moved));
+expect(
+  scopeQuality.flying.markOn === "false",
+  "击球后建议标记应收起，实际 " + JSON.stringify(scopeQuality.flying),
+);
 await browser.close();
 if (problems.length) {
   console.error(problems.join("\n"));

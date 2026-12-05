@@ -13,6 +13,7 @@ import {
   ITEMS,
   type ItemId,
   lerp,
+  MAGNET,
   type PhysicsEvent,
   REWARD,
   rechargeItem,
@@ -826,7 +827,7 @@ export const Game = (() => {
     const st = GameState.current;
     // 预览与真实击球用同一组 mods：超级击球与磁力在预览里也一样
     syncMods();
-    // 瞄准镜：视角转过阈值时按节流重算建议力度（重算会改写预览缓冲，所以要重算预览）
+    // 瞄准镜：分帧搜索建议力度（评估会改写预览缓冲，所以评估过的那一帧要重算预览）
     if (updateScope(realDt)) previewDirty = true;
     if (st === S.AIMING) {
       AimGuide.showDirection(ballPos, CameraController.baseYaw);
@@ -847,7 +848,7 @@ export const Game = (() => {
   }
 
   /* ---------- 瞄准镜：到洞建议力度 ---------- */
-  // 搜索的中间结果放在模块级标量里，热路径零分配
+  // 搜索分帧进行：每帧最多评估一个力度（一次 simulate），热路径零分配
   let scopePower = 0;
   let scopeLandX = 0;
   let scopeLandZ = 0;
@@ -855,14 +856,34 @@ export const Game = (() => {
   let scopeYaw = 0;
   let scopeClubId = "";
   let scopeCooldown = 0;
-  let scopeBestDist = 0;
-  let scopeBestPower = 0;
-  let scopeBestLandX = 0;
-  let scopeBestLandZ = 0;
   let scopeShownPower = -2;
+  let scopeShownX = 0;
+  let scopeShownZ = 0;
   const scopeData: ScopeData = { power: -1, on: false };
-  /** 粗扫的力度点：先粗后细，一共约 10 次 simulate */
+  /** 粗扫的力度点：找到「没到洞 → 到了洞」的括号后用割线细化 */
   const SCOPE_COARSE: readonly number[] = [0.08, 0.28, 0.48, 0.68, 0.88];
+  /** 一次搜索最多评估的力度数：5 粗扫 + 1 边界 + 3 细化 + 1 取中 */
+  const SCOPE_MAX = 10;
+  const scopeEvalPow = new Float64Array(SCOPE_MAX);
+  const scopeEvalAlong = new Float64Array(SCOPE_MAX); // 沿出球方向的误差：负数没到洞，正数过了洞
+  const scopeEvalScore = new Float64Array(SCOPE_MAX); // 罚杆记 Infinity，进洞记 0，否则是离洞距离
+  const scopeEvalRaw = new Float64Array(SCOPE_MAX); // 停球点离洞的实际距离（全是罚杆时兜底）
+  const scopeEvalX = new Float64Array(SCOPE_MAX);
+  const scopeEvalZ = new Float64Array(SCOPE_MAX);
+  const scopeEvalHoled = new Uint8Array(SCOPE_MAX);
+  let scopeCount = 0;
+  let scopeHoledCount = 0;
+  let scopeHoledMin = 0;
+  let scopeHoledMax = 0;
+  /** 搜索阶段：0 空闲 / 1 粗扫 / 2 细化 / 3 边界试探 / 4 进洞区间取中 / 5 收尾 */
+  let scopeStage = 0;
+  let scopeIdx = 0;
+  let scopeLoP = 0;
+  let scopeLoS = 0;
+  let scopeHiP = 0;
+  let scopeHiS = 0;
+  let scopeHiHoled = 0;
+  let scopeEdge = 0;
 
   /** 把待发的道具状态写进 mods：预览与真实击球用同一组参数 */
   function syncMods(): void {
@@ -872,76 +893,241 @@ export const Game = (() => {
     mods.magnet = Items.magnetReady() ? 1 : 0;
   }
 
-  /** 评估一个力度：记录停球点离洞最近的那一次 */
-  function scopeEval(yaw: number, club: Club, power: number): void {
-    const pv = BallPhysics.simulate(yaw, power, club, mods);
-    const hole = course.hole;
-    const d = Math.hypot(pv.x - hole.x, pv.z - hole.z);
-    if (d >= scopeBestDist) return;
-    scopeBestDist = d;
-    scopeBestPower = power;
-    const li = pv.landingIndex;
-    if (li >= 0) {
-      scopeBestLandX = pv.points[li * 3];
-      scopeBestLandZ = pv.points[li * 3 + 2];
-    } else {
-      scopeBestLandX = pv.x;
-      scopeBestLandZ = pv.z;
-    }
+  /** 这一杆到了洞没有：进洞，或者停球点已经越过洞 */
+  function scopeReached(i: number): boolean {
+    return scopeEvalHoled[i] === 1 || scopeEvalAlong[i] >= 0;
   }
 
   /**
-   * 瞄准镜的一维搜索：先粗扫 5 个力度，再在最好的区间里细扫 4 个，
-   * 一共约 10 次 simulate。搜索结果直接给出建议力度与那一杆的落点。
+   * 评估一个力度并记进结果表，返回这一杆沿出球方向的误差
+   * （负数没到洞，正数过了洞）。
    */
-  function runScopeSearch(yaw: number): void {
-    const club = getClub();
-    scopeBestDist = Infinity;
-    for (let i = 0; i < SCOPE_COARSE.length; i++) scopeEval(yaw, club, SCOPE_COARSE[i]);
-    const step = SCOPE_COARSE[1] - SCOPE_COARSE[0];
-    const lo = Math.max(0, scopeBestPower - step);
-    const hi = Math.min(1, scopeBestPower + step);
-    for (let i = 1; i < 5; i++) scopeEval(yaw, club, lo + ((hi - lo) * i) / 4);
-    scopePower = scopeBestPower;
-    scopeLandX = scopeBestLandX;
-    scopeLandZ = scopeBestLandZ;
+  function scopeEval(power: number): number {
+    // 建议必须与真实击球一致：搜索时强制计入风（预览开关只管瞄准弧线）
+    BallPhysics.setPreviewWind(true);
+    const pv = BallPhysics.simulate(scopeYaw, power, getClub(), mods);
+    const hole = course.hole;
+    const dx = pv.x - hole.x;
+    const dz = pv.z - hole.z;
+    const holed = pv.result === "holed";
+    const penalty = pv.result === "water" || pv.result === "ob";
+    const i = scopeCount;
+    if (i < SCOPE_MAX) {
+      scopeEvalPow[i] = power;
+      scopeEvalAlong[i] = dx * Math.sin(scopeYaw) - dz * Math.cos(scopeYaw);
+      scopeEvalRaw[i] = Math.hypot(dx, dz);
+      scopeEvalScore[i] = penalty ? Infinity : holed ? 0 : scopeEvalRaw[i];
+      scopeEvalHoled[i] = holed ? 1 : 0;
+      // 有飞行段就标落点，纯滚动（推杆）就标停球点
+      const li = pv.landingIndex;
+      if (li >= 0) {
+        scopeEvalX[i] = pv.points[li * 3];
+        scopeEvalZ[i] = pv.points[li * 3 + 2];
+      } else {
+        scopeEvalX[i] = pv.x;
+        scopeEvalZ[i] = pv.z;
+      }
+      scopeCount = i + 1;
+    }
+    if (holed) {
+      if (scopeHoledCount === 0) {
+        scopeHoledMin = power;
+        scopeHoledMax = power;
+      } else {
+        if (power < scopeHoledMin) scopeHoledMin = power;
+        if (power > scopeHoledMax) scopeHoledMax = power;
+      }
+      scopeHoledCount++;
+    }
+    return scopeEvalAlong[i];
+  }
+
+  /** 开始一次搜索：清空结果表，从粗扫开始。keepOld 为真时旧建议先留着 */
+  function scopeStart(yaw: number, keepOld: boolean): void {
+    scopeYaw = yaw;
+    scopeStage = 1;
+    scopeIdx = 0;
+    scopeCount = 0;
+    scopeHoledCount = 0;
+    scopeCooldown = Config.ITEMS.scopeInterval;
+    if (!keepOld) scopeHasResult = false;
+  }
+
+  /** 接上括号：第 lo 个点没到洞，第 hi 个点到了洞 */
+  function scopeSetBracket(lo: number, hi: number): void {
+    scopeLoP = scopeEvalPow[lo];
+    scopeLoS = scopeEvalAlong[lo];
+    scopeHiP = scopeEvalPow[hi];
+    scopeHiS = scopeEvalAlong[hi];
+    scopeHiHoled = scopeEvalHoled[hi];
+    scopeStage = 2;
+    scopeIdx = 0;
+  }
+
+  /**
+   * 搜索的一步：评估一个力度。返回 true 表示这一步评估过
+   * （评估会改写预览缓冲，所以这一帧的预览要跟着重算）。
+   */
+  function scopeStep(): boolean {
+    if (scopeStage === 1) {
+      scopeEval(SCOPE_COARSE[scopeIdx]);
+      scopeIdx++;
+      if (scopeIdx < SCOPE_COARSE.length) return true;
+      // 粗扫结束：找「没到洞 → 到了洞」的一对相邻点
+      for (let i = 0; i < scopeCount - 1; i++) {
+        if (!scopeReached(i) && scopeReached(i + 1)) {
+          scopeSetBracket(i, i + 1);
+          return true;
+        }
+      }
+      // 没有括号：最远一档也到不了洞就试满力，最近一档也过了洞就试更轻
+      if (!scopeReached(scopeCount - 1)) {
+        scopeEdge = 1;
+        scopeStage = 3;
+      } else if (scopeReached(0)) {
+        scopeEdge = 0.02;
+        scopeStage = 3;
+      } else {
+        scopeStage = 5;
+      }
+      return true;
+    }
+    if (scopeStage === 2) {
+      // 细化：上界已经进洞时二分（进洞点说不出「过了多少」），否则按割线插值
+      let power = (scopeLoP + scopeHiP) / 2;
+      if (scopeHiHoled === 0) {
+        const c = scopeLoP + ((scopeHiP - scopeLoP) * -scopeLoS) / (scopeHiS - scopeLoS);
+        if (c > scopeLoP && c < scopeHiP) power = c;
+      }
+      const i = scopeCount;
+      scopeEval(power);
+      if (scopeReached(i)) {
+        scopeHiP = scopeEvalPow[i];
+        scopeHiS = scopeEvalAlong[i];
+        scopeHiHoled = scopeEvalHoled[i];
+      } else {
+        scopeLoP = scopeEvalPow[i];
+        scopeLoS = scopeEvalAlong[i];
+      }
+      scopeIdx++;
+      if (scopeIdx < 3) return true;
+      scopeStage = scopeHoledCount > 0 ? 4 : 5;
+      return true;
+    }
+    if (scopeStage === 3) {
+      const i = scopeCount;
+      scopeEval(scopeEdge);
+      // 边界试探出了过渡：把边界与相邻的粗扫点接成新的括号继续细化
+      if (scopeEdge === 1 && scopeReached(i)) scopeSetBracket(i - 1, i);
+      else if (scopeEdge !== 1 && !scopeReached(i)) scopeSetBracket(i, 0);
+      else scopeStage = 5;
+      return true;
+    }
+    if (scopeStage === 4) {
+      // 进洞区间的中点：最稳的一杆
+      const mid = (scopeHoledMin + scopeHoledMax) / 2;
+      let seen = false;
+      for (let i = 0; i < scopeCount; i++) {
+        if (Math.abs(scopeEvalPow[i] - mid) < 1e-9) seen = true;
+      }
+      if (!seen) scopeEval(mid);
+      scopeStage = 5;
+      return true;
+    }
+    scopeFinish();
+    scopeStage = 0;
+    return false;
+  }
+
+  /** 搜索结束：选出最好的一杆。进洞优先（取进洞区间的中点），否则离洞最近且不罚杆 */
+  function scopeFinish(): void {
+    let best = -1;
+    if (scopeHoledCount > 0) {
+      const mid = (scopeHoledMin + scopeHoledMax) / 2;
+      let gap = Infinity;
+      for (let i = 0; i < scopeCount; i++) {
+        if (scopeEvalHoled[i] === 0) continue;
+        const g = Math.abs(scopeEvalPow[i] - mid);
+        if (g < gap) {
+          gap = g;
+          best = i;
+        }
+      }
+    } else {
+      let score = Infinity;
+      for (let i = 0; i < scopeCount; i++) {
+        if (scopeEvalScore[i] < score) {
+          score = scopeEvalScore[i];
+          best = i;
+        }
+      }
+      if (best < 0) {
+        // 每一档都罚杆：退而求其次，取离洞最近的
+        let raw = Infinity;
+        for (let i = 0; i < scopeCount; i++) {
+          if (scopeEvalRaw[i] < raw) {
+            raw = scopeEvalRaw[i];
+            best = i;
+          }
+        }
+      }
+    }
+    if (best < 0) return;
+    scopePower = scopeEvalPow[best];
+    scopeLandX = scopeEvalX[best];
+    scopeLandZ = scopeEvalZ[best];
     scopeHasResult = true;
   }
 
   /**
-   * 瞄准镜的重算时机：激活时与切球杆时各算一次；
-   * 视角转动超过阈值时每 0.2 秒最多重算一次。
-   * 返回 true 表示这一帧真的重算过（预览要跟着重算）。
+   * 瞄准镜的重算时机：球杆变化、球位变化或刚激活时立刻重新搜索；
+   * 视角转动超过阈值时，两次搜索之间至少隔 0.2 秒。
+   * 搜索每帧只评估一个力度，所以不会卡帧。返回 true 表示这一帧评估过。
    */
   function updateScope(realDt: number): boolean {
     if (scopeCooldown > 0) scopeCooldown = Math.max(0, scopeCooldown - realDt);
-    if (!Items.scopeOn()) return false;
-    if (!GameState.is(S.AIMING) && !GameState.is(S.CHARGING)) return false;
+    if (!Items.scopeOn()) {
+      scopeStage = 0;
+      return false;
+    }
+    if (!GameState.is(S.AIMING) && !GameState.is(S.CHARGING)) {
+      // 球在动或本洞已结束：搜索作废
+      scopeStage = 0;
+      scopeHasResult = false;
+      return false;
+    }
     const yaw = aim.active ? aim.yaw : CameraController.baseYaw;
     const club = getClub();
-    // 切球杆（或刚激活）：立刻重算
     if (club.id !== scopeClubId) {
+      // 切球杆、换位置或刚激活：旧建议作废，立刻重新搜索
       scopeClubId = club.id;
-      scopeYaw = yaw;
-      scopeCooldown = 0;
-      runScopeSearch(yaw);
-      return true;
+      scopeStart(yaw, false);
+    } else if (
+      scopeStage === 0 &&
+      scopeCooldown <= 0 &&
+      Math.abs(wrapAngle(yaw - scopeYaw)) > Config.ITEMS.scopeYawEpsilonDeg * DEG
+    ) {
+      // 转视角：旧建议先留着，新结果出来再换
+      scopeStart(yaw, true);
     }
-    // 转视角：超过阈值才重算，而且两次之间至少隔 0.2 秒
-    if (Math.abs(wrapAngle(yaw - scopeYaw)) <= Config.ITEMS.scopeYawEpsilonDeg * DEG) return false;
-    if (scopeCooldown > 0) return false;
-    scopeCooldown = Config.ITEMS.scopeInterval;
-    scopeYaw = yaw;
-    runScopeSearch(yaw);
-    return true;
+    if (scopeStage === 0) return false;
+    return scopeStep();
   }
 
-  /** 把瞄准镜的建议力度发给刻度环与场景 */
+  /** 把瞄准镜的建议力度发给刻度环与场景（只在瞄准与蓄力时显示） */
   function publishScope(): void {
-    const on = Items.scopeOn() && scopeHasResult;
+    const aiming = GameState.is(S.AIMING) || GameState.is(S.CHARGING);
+    const on = Items.scopeOn() && scopeHasResult && aiming;
     const power = on ? scopePower : -1;
-    if (power === scopeShownPower) return;
+    if (
+      power === scopeShownPower &&
+      (!on || (scopeLandX === scopeShownX && scopeLandZ === scopeShownZ))
+    ) {
+      return;
+    }
     scopeShownPower = power;
+    scopeShownX = scopeLandX;
+    scopeShownZ = scopeLandZ;
     scopeData.power = power;
     scopeData.on = on;
     UIManager.setScope(scopeData);
@@ -1005,6 +1191,8 @@ export const Game = (() => {
     Items.clear();
     scopeHasResult = false;
     scopeShownPower = -2;
+    scopeStage = 0;
+    scopeClubId = "";
     clearTimers();
     accumulator = 0;
     holeAnimating = false;
@@ -1115,6 +1303,8 @@ export const Game = (() => {
     course.setFlagVisible(!(surface === "green" && distance < 4.5));
     CameraController.alignTo(yawTo(course.hole.x - b.x, course.hole.z - b.z), false);
     GameState.go(S.AIMING);
+    // 球位变了：瞄准镜的建议要按新位置重算
+    scopeClubId = "";
     syncGear();
   }
 
@@ -1193,6 +1383,9 @@ export const Game = (() => {
       return;
     }
     const on = Items.toggleSuper();
+    // 出球速度变了：预览与瞄准镜的建议都要重算
+    scopeClubId = "";
+    previewDirty = true;
     syncGear();
     AudioManager.play("ui");
     UIManager.toast(
@@ -1226,10 +1419,22 @@ export const Game = (() => {
       return;
     }
     if (id === "magnet") {
+      if (Items.magnetReady()) {
+        UIManager.toast("磁力进洞已待发", "下一杆就会生效，不用再点", "info", 1400);
+        return;
+      }
       if (!consumeItem(profile, "magnet")) return;
       saveProfile();
       Items.armMagnet();
-      UIManager.toast("磁力进洞", "下一杆会被吸向洞心", "good", 1800);
+      // 带磁力的一杆：预览与瞄准镜的建议都要重算
+      scopeClubId = "";
+      previewDirty = true;
+      UIManager.toast(
+        "磁力进洞",
+        "下一杆在果岭上、离洞 " + MAGNET.radius + " 米内会被吸进洞",
+        "good",
+        2000,
+      );
       AudioManager.play("item");
       syncGear();
       return;
@@ -1953,6 +2158,22 @@ export const Game = (() => {
         /** 瞄准镜给出的建议力度（0..1）；没有结果时是 -1 */
         scopePower: () => (scopeHasResult ? scopePower : -1),
         scopeLand: () => ({ x: scopeLandX, z: scopeLandZ }),
+        /** 瞄准镜的搜索是否还在进行 */
+        scopeBusy: () => scopeStage !== 0,
+        /**
+         * 用瞄准镜搜索时的方向、球杆与待发道具模拟一杆，
+         * 返回停球点离洞的距离与结果（仅供测试对照）
+         */
+        probe: (power: number) => {
+          syncMods();
+          BallPhysics.setPreviewWind(true);
+          const pv = BallPhysics.simulate(scopeYaw, power, getClub(), mods);
+          previewDirty = true;
+          return {
+            dist: Math.hypot(pv.x - course.hole.x, pv.z - course.hole.z),
+            result: pv.result,
+          };
+        },
         /** 直接给能量 / 道具 / 金币，省得测试自己去打一局 */
         grantEnergy: (n: number) => {
           const profile = getProfile();
