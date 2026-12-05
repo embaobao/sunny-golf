@@ -11,7 +11,19 @@ HOLES.forEach((def, index) => {
   const label = (pack ? pack.name : "?") + " · " + def.name;
   const res = solveHole(def, index);
   if (res.ok) {
-    console.log("通过  " + label + "  标准杆 " + def.par + "  可 " + res.strokes + " 杆通关");
+    console.log(
+      "通过  " +
+        label +
+        "  标准杆 " +
+        def.par +
+        "  可 " +
+        res.strokes +
+        " 杆通关  建议标准杆 " +
+        res.suggestedPar +
+        "  难度 " +
+        res.difficulty +
+        "/5",
+    );
   } else {
     failed++;
     console.error("失败  " + label + "  " + res.reason);
