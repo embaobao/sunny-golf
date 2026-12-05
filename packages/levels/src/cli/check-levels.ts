@@ -7,8 +7,8 @@ validateLevelPacks(LEVEL_PACKS);
 
 let failed = 0;
 HOLES.forEach((def, index) => {
-  const pack = LEVEL_PACKS.find((p) => p.holes.includes(def));
-  const label = (pack ? pack.name : "?") + " · " + def.name;
+  // 用展开结果里的元数据拿包名：与运行时看到的洞完全一致
+  const label = def.packName + " · " + def.name;
   const res = solveHole(def, index);
   if (res.ok) {
     console.log(

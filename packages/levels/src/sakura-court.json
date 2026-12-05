@@ -1,0 +1,72 @@
+{
+  "id": "sakura-court",
+  "name": "樱花庭院",
+  "theme": "sakura",
+  "holes": [
+    {
+      "name": "樱花庭院",
+      "par": 3,
+      "seed": 1202,
+      "waterStrict": true,
+      "tee": {
+        "x": 0,
+        "z": 0
+      },
+      "green": {
+        "x": 0,
+        "z": -62,
+        "r": 9,
+        "slopeX": -0.01,
+        "slopeZ": 0.014
+      },
+      "hole": {
+        "x": -2,
+        "z": -65
+      },
+      "path": [
+        {
+          "x": 0,
+          "z": 3
+        },
+        {
+          "x": 0,
+          "z": -62
+        }
+      ],
+      "fairwayWidth": 13,
+      "roughWidth": 20,
+      "bunkers": [
+        {
+          "x": 9.5,
+          "z": -40,
+          "r": 4
+        }
+      ],
+      "waters": [
+        {
+          "x": -13,
+          "z": -30,
+          "r": 7.5
+        }
+      ],
+      "trees": [
+        {
+          "x": 14,
+          "z": -22,
+          "s": 1.1,
+          "type": "round"
+        },
+        {
+          "x": -13,
+          "z": -48,
+          "s": 1,
+          "type": "round"
+        }
+      ],
+      "wind": {
+        "dirDeg": 150,
+        "speed": 1.8
+      }
+    }
+  ]
+}
