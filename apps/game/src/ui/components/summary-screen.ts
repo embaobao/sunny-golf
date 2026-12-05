@@ -19,7 +19,7 @@ const EMPTY: SummaryData = { rows: [], total: 0, parTotal: 0, diff: 0, bestText:
 
 // 横屏矮屏（short-landscape）下行高与内边距都写死成与字体无关的值：
 // 行高不写死时，Linux 与 Windows 的中文字体度量不同，远端 CI 上表格会高出十几像素、面板要滚动。
-// 十二洞的表格有十三行，再加一道高度上限：表格超高时在表格这一块里滚动，面板本身不被撑开。
+// 十八洞的表格有十九行，再加一道高度上限：表格超高时在表格这一块里滚动，面板本身不被撑开。
 // 合计行吸在表格区域底部：表格怎么滚，合计都看得见。
 const cell =
   "border-b border-ink/10 px-1 py-2 tabular-nums " +
@@ -27,13 +27,13 @@ const cell =
 const head =
   "border-b-[1.5px] border-ink/18 px-1 py-1.5 text-left text-[11px] font-extrabold tracking-[.08em] text-ink-soft " +
   "short-landscape:py-[1px] short-landscape:leading-[1.15]";
-// 合计行吸在表格区域底部：十二洞的表格有十三行，屏幕不够高时表格要滚动，
+// 合计行吸在表格区域底部：十八洞的表格有十九行，屏幕不够高时表格要滚动，
 // 滚到哪里合计都看得见。吸底只在表格自己的滚动容器里生效，不会盖住面板里的别的内容。
 // 底色必须不透明（面板是半透明玻璃），否则滚到合计行下面的行会透出来。
 const totalCell =
   "sticky bottom-0 z-10 bg-panel-solid shadow-sticky-top " +
   "px-1 py-2 tabular-nums short-landscape:py-[1px] short-landscape:leading-[1.15]";
-// 表格区域的高度上限：按视口高度算，桌面小窗口（1280×720）也放不下十三行，
+// 表格区域的高度上限：按视口高度算，桌面小窗口（1280×720）也放不下十九行，
 // 超出的部分在这里滚动，面板本身不被撑开。矮横屏另有一道更紧的上限。
 const tableWrap =
   "max-h-[min(460px,calc(100dvh_-_340px))] overflow-y-auto overscroll-contain " +

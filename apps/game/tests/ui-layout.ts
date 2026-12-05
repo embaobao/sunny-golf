@@ -45,7 +45,7 @@ const HOLE_PANEL = {
   newRecord: true,
   streak: 2,
 };
-// 总结算用十二洞的真实行数：洞多了表格才会变高，布局检查才算数
+// 总结算用十八洞的真实行数：洞多了表格才会变高，布局检查才算数
 const SUMMARY = {
   rows: [
     { name: "晨露湾", par: 3, strokes: 2, diff: -1, tag: "小鸟" },
@@ -60,10 +60,16 @@ const SUMMARY = {
     { name: "赤岩峡谷", par: 4, strokes: 4, diff: 0, tag: "标准杆" },
     { name: "樱花庭院", par: 3, strokes: 3, diff: 0, tag: "标准杆" },
     { name: "雪峰之巅", par: 4, strokes: 5, diff: 1, tag: "+1" },
+    { name: "沙丘口", par: 3, strokes: 4, diff: 1, tag: "+1" },
+    { name: "落日峡", par: 5, strokes: 5, diff: 0, tag: "标准杆" },
+    { name: "花影径", par: 4, strokes: 4, diff: 0, tag: "标准杆" },
+    { name: "千本樱", par: 5, strokes: 6, diff: 1, tag: "+1" },
+    { name: "冰潭", par: 3, strokes: 2, diff: -1, tag: "小鸟" },
+    { name: "白刃岭", par: 5, strokes: 6, diff: 1, tag: "+1" },
   ],
-  total: 49,
-  parTotal: 47,
-  diff: 2,
+  total: 75,
+  parTotal: 72,
+  diff: 3,
   bestText: "刷新个人最佳！",
   stars: 32,
   coins: 172,
@@ -204,7 +210,7 @@ function audit(page: Page, viewport: string, state: string): Promise<string[]> {
 
       if (state === "summary") {
         inViewport(q('[data-slot="round-totals"]'), "本轮统计");
-        // 十二洞 + 合计共十三行，矮横屏放不下：表格区域自己滚动（summary-screen 的 max-h），
+        // 十八洞 + 合计共十九行，矮横屏放不下：表格区域自己滚动（summary-screen 的 max-h），
         // 面板本身仍然不允许溢出。表格比容器高时，容器必须可滚动。
         const table = openScreen?.querySelector("table") ?? null;
         const wrap = table?.parentElement ?? null;

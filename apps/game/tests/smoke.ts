@@ -46,7 +46,7 @@ const start = await page.evaluate(() => {
 });
 expect(start.title === "晴空高尔夫", "开始界面标题 " + JSON.stringify(start));
 expect(
-  start.texts.includes("十二洞巡回 · 触控挥杆 · 真实弹道"),
+  start.texts.includes("十八洞巡回 · 触控挥杆 · 真实弹道"),
   "开始界面副标题应按洞数生成，实际 " + JSON.stringify(start.texts),
 );
 expect(start.steps === 3, "玩法步骤应为 3 条");
@@ -293,10 +293,16 @@ await page.evaluate(() =>
       { name: "赤岩峡谷", par: 4, strokes: 4, diff: 0, tag: "标准杆" },
       { name: "樱花庭院", par: 3, strokes: 3, diff: 0, tag: "标准杆" },
       { name: "雪峰之巅", par: 4, strokes: 5, diff: 1, tag: "+1" },
+      { name: "沙丘口", par: 3, strokes: 4, diff: 1, tag: "+1" },
+      { name: "落日峡", par: 5, strokes: 5, diff: 0, tag: "标准杆" },
+      { name: "花影径", par: 4, strokes: 4, diff: 0, tag: "标准杆" },
+      { name: "千本樱", par: 5, strokes: 6, diff: 1, tag: "+1" },
+      { name: "冰潭", par: 3, strokes: 2, diff: -1, tag: "小鸟" },
+      { name: "白刃岭", par: 5, strokes: 6, diff: 1, tag: "+1" },
     ],
-    total: 49,
-    parTotal: 47,
-    diff: 2,
+    total: 75,
+    parTotal: 72,
+    diff: 3,
     bestText: "刷新个人最佳！",
   }),
 );
@@ -311,9 +317,9 @@ const summary = await page.evaluate(() => {
     best: open?.querySelectorAll("p")[2]?.textContent ?? null,
   };
 });
-expect(summary.title === "总杆数 49", "总结算标题 " + summary.title);
-expect(summary.kicker === "十二洞巡回赛 · 完赛", "总结算抬头 " + summary.kicker);
-expect(summary.rows === 13, "总结算表格应为 12 洞 + 合计，实际 " + summary.rows);
+expect(summary.title === "总杆数 75", "总结算标题 " + summary.title);
+expect(summary.kicker === "十八洞巡回赛 · 完赛", "总结算抬头 " + summary.kicker);
+expect(summary.rows === 19, "总结算表格应为 18 洞 + 合计，实际 " + summary.rows);
 expect((summary.total ?? "").includes("合计"), "最后一行应为合计 " + summary.total);
 expect(summary.best === "刷新个人最佳！", "个人最佳文案 " + summary.best);
 
@@ -596,7 +602,7 @@ const second = await page.evaluate(() => {
     total: string | null;
     record: boolean;
   }[] = [];
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 18; i++) {
     d.puttToHole();
     let n = 0;
     while (G.Game.getSnapshot().state !== "holeSummary" && n < 1200) {
@@ -612,7 +618,7 @@ const second = await page.evaluate(() => {
     });
     // 点面板上的主按钮（下一洞 / 查看总成绩）；转场由游戏内定时器推进
     panel?.querySelector<HTMLElement>('[data-slot="button"]')?.click();
-    const end = i === 11 ? "gameOver" : "aiming";
+    const end = i === 17 ? "gameOver" : "aiming";
     n = 0;
     while (G.Game.getSnapshot().state !== end && n < 600) {
       d.advance(1, 1 / 60);
@@ -633,17 +639,36 @@ const second = await page.evaluate(() => {
   };
 });
 
-expect(second.holes.length === 12, "第二轮应打完十二洞");
+expect(second.holes.length === 18, "第二轮应打完十八洞");
 expect(second.holes[0]?.button === "下一洞", "第 1 洞面板按钮 " + second.holes[0]?.button);
 expect(second.holes[7]?.button === "下一洞", "第 8 洞面板按钮 " + second.holes[7]?.button);
-expect(second.holes[10]?.button === "下一洞", "第 11 洞面板按钮 " + second.holes[10]?.button);
-expect(second.holes[11]?.button === "查看总成绩", "第 12 洞面板按钮 " + second.holes[11]?.button);
+expect(second.holes[16]?.button === "下一洞", "第 17 洞面板按钮 " + second.holes[16]?.button);
+expect(second.holes[17]?.button === "查看总成绩", "第 18 洞面板按钮 " + second.holes[17]?.button);
 expect(second.holes[0]?.record === true, "第 1 洞不是新纪录，「新纪录」应隐藏");
-for (let i = 1; i < 12; i++) {
+for (let i = 1; i < 18; i++) {
   expect(second.holes[i]?.record === false, "第 " + (i + 1) + " 洞是新纪录，「新纪录」应显示");
 }
 // 连击金币：每洞一杆进洞，连击逐洞 +1，第 5 级封顶
-const wantStreak = ["10", "15", "20", "25", "25", "25", "25", "25", "25", "25", "25", "25"];
+const wantStreak = [
+  "10",
+  "15",
+  "20",
+  "25",
+  "25",
+  "25",
+  "25",
+  "25",
+  "25",
+  "25",
+  "25",
+  "25",
+  "25",
+  "25",
+  "25",
+  "25",
+  "25",
+  "25",
+];
 // 本洞合计 = 基础 10 + 三星 24 + 一杆进洞 100 + 连击金币
 const wantTotal = [
   "144",
@@ -658,8 +683,14 @@ const wantTotal = [
   "159",
   "159",
   "159",
+  "159",
+  "159",
+  "159",
+  "159",
+  "159",
+  "159",
 ];
-for (let i = 0; i < 12; i++) {
+for (let i = 0; i < 18; i++) {
   const no = "第 " + (i + 1) + " 洞";
   expect(
     second.holes[i]?.streak === wantStreak[i],
@@ -670,14 +701,14 @@ for (let i = 0; i < 12; i++) {
     no + "合计应为 " + wantTotal[i] + "，实际 " + second.holes[i]?.total,
   );
 }
-expect(second.title === "总杆数 12", "总结算标题 " + second.title);
-expect(second.roundStars === "36", "本轮星数应为 36，实际 " + second.roundStars);
-expect(second.roundCoins === "1878", "本轮金币应为 1878，实际 " + second.roundCoins);
-expect(second.roundStreak === "13", "总结算连击应为 13（跨轮累计），实际 " + second.roundStreak);
+expect(second.title === "总杆数 18", "总结算标题 " + second.title);
+expect(second.roundStars === "54", "本轮星数应为 54，实际 " + second.roundStars);
+expect(second.roundCoins === "2832", "本轮金币应为 2832，实际 " + second.roundCoins);
+expect(second.roundStreak === "19", "总结算连击应为 19（跨轮累计），实际 " + second.roundStreak);
 expect(second.rounds === 1, "完成一轮后档案轮数应为 1，实际 " + second.rounds);
-expect(second.streak === 13, "档案连击应为 13，实际 " + second.streak);
-expect(second.coins === 2017, "两轮后金币应为 2017，实际 " + second.coins);
-expect(second.hud === "2017", "HUD 金币应为 2017，实际 " + second.hud);
+expect(second.streak === 19, "档案连击应为 19，实际 " + second.streak);
+expect(second.coins === 2971, "两轮后金币应为 2971，实际 " + second.coins);
+expect(second.hud === "2971", "HUD 金币应为 2971，实际 " + second.hud);
 
 /* ---------- 小动物：球经过身边就惊扰，金币 +3、档案 +1、HUD 同步 ---------- */
 const animals = await page.evaluate(() => {
