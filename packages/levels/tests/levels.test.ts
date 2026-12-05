@@ -7,12 +7,23 @@ test("球场包数量与顺序", () => {
   expect(LEVEL_PACKS.map((p) => p.id)).toEqual(["morning-bay", "pine-bend", "mirror-lake"]);
 });
 
-test("三洞的标准杆依次为 3 / 4 / 5", () => {
-  expect(HOLES.map((h) => h.par)).toEqual([3, 4, 5]);
+test("九洞的标准杆依次为 3 / 4 / 5 · 4 / 4 / 3 · 5 / 3 / 5", () => {
+  expect(HOLES.map((h) => h.par)).toEqual([3, 4, 5, 4, 4, 3, 5, 3, 5]);
+});
+
+test("九洞的标准杆合计 36 杆", () => {
+  expect(HOLES.reduce((sum, h) => sum + h.par, 0)).toBe(36);
 });
 
 test("三个球场包都通过 schema 校验", () => {
   expect(() => z.array(LevelPackSchema).parse(LEVEL_PACKS)).not.toThrow();
+});
+
+test("每个球场包都有三洞，且洞名不重复", () => {
+  for (const pack of LEVEL_PACKS) {
+    expect(pack.holes.length).toBe(3);
+  }
+  expect(new Set(HOLES.map((h) => h.name)).size).toBe(HOLES.length);
 });
 
 test("第 1 洞关键数值与 1.0 版本一致", () => {
