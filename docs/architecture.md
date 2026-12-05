@@ -38,7 +38,7 @@
 | perf-core | `apps/game/src/perf-core.ts` | 画质档位链、自动降档、地址栏参数与起始档位的纯逻辑（可在 Bun 里单测） |
 | Quality | `apps/game/src/quality.ts` | 画质档位的接线：设备能力、渲染管线、每帧帧时间、降档提示 |
 | Perf | `apps/game/src/perf.ts` | 帧率浮层（`?fps=1`） |
-| 关卡数据 | `packages/levels/src/*.json` | 六个球场包共十二洞，浏览器产物只带数据、不带校验器与求解器。`flattenPacks()` 把球场包展开成洞，并合并主题（洞自身 → 包 → meadow），运行时与关卡校验用同一份展开结果 |
+| 关卡数据 | `packages/levels/src/*.json` | 六个球场包共十八洞，浏览器产物只带数据、不带校验器与求解器。`flattenPacks()` 把球场包展开成洞，并合并主题（洞自身 → 包 → meadow），运行时与关卡校验用同一份展开结果 |
 
 ## 主题系统与建模库
 
