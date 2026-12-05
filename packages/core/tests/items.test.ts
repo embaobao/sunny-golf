@@ -51,9 +51,14 @@ test("能量：加能量时封顶在 5 格，返回实际增加的格数", () =>
   // 已经满了就不再加
   expect(addEnergy(p, 2)).toBe(0);
   expect(p.energy).toBe(ENERGY.max);
-  // 负数与小数都不作数
+  // 负数不加；小数只取整数部分，不足 1 格不算
   expect(addEnergy(p, -5)).toBe(0);
   expect(p.energy).toBe(ENERGY.max);
+  const q: Profile = defaultProfile();
+  expect(addEnergy(q, 0.5)).toBe(0);
+  expect(q.energy).toBe(0);
+  expect(addEnergy(q, 2.5)).toBe(2);
+  expect(q.energy).toBe(2);
 });
 
 test("道具：用金币兑换会扣金币、加库存", () => {
