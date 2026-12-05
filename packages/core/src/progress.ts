@@ -79,6 +79,11 @@ export interface Profile {
   items: ProfileItems;
   /** 键是 `${courseId}:${holeIndex}` */
   holes: Record<string, HoleRecord>;
+  /**
+   * 各地区的最好成绩：键是球场包 id（地区 id），值是该地区三洞的总杆数。
+   * 旧档没有这个字段，读档时补一张空表，旧成绩照旧能用。
+   */
+  bestByRegion?: Record<string, number>;
   stats: ProfileStats;
   /** 成就 id → 已达到的最高等级 0..3 */
   badges: Record<string, number>;
@@ -138,6 +143,20 @@ export interface HoleOutcome {
   totalStars: number;
   /** 档案里的金币总数 */
   totalCoins: number;
+}
+
+/* =========================================================
+ * 地区巡回的纯规则
+ * ========================================================= */
+
+/** 一次地区成绩的结果 */
+export interface RegionOutcome {
+  /** 本次成绩（总杆数） */
+  strokes: number;
+  /** 是否刷新了该地区的最好成绩 */
+  newRecord: boolean;
+  /** 该地区现在的最好成绩 */
+  best: number;
 }
 
 /* =========================================================
@@ -276,6 +295,7 @@ export function defaultProfile(): Profile {
     energy: 0,
     items: { mulligan: 0, magnet: 0, scope: 0 },
     holes: {},
+    bestByRegion: {},
     stats: {
       holes: 0,
       rounds: 0,
@@ -337,6 +357,22 @@ function sanitizeHoles(raw: unknown): Record<string, HoleRecord> {
     const stars = intValue(entry.stars, 0, 0, 3);
     if (best <= 0) continue;
     out[key] = { best, stars };
+  }
+  return out;
+}
+
+/**
+ * 各地区的最好成绩：总杆数必须是正整数，
+ * 键是地区 id（球场包 id），坏值一律丢掉。
+ */
+function sanitizeBestByRegion(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  const source = objectValue(raw);
+  if (!source) return out;
+  for (const key of Object.keys(source)) {
+    const best = intValue(source[key], 0, 0, 999);
+    if (best <= 0) continue;
+    out[key] = best;
   }
   return out;
 }
@@ -403,6 +439,7 @@ export function sanitizeProfile(raw: unknown): Profile {
   }
 
   p.holes = sanitizeHoles(source.holes);
+  p.bestByRegion = sanitizeBestByRegion(source.bestByRegion);
 
   const stats = objectValue(source.stats);
   if (stats) {
@@ -479,4 +516,27 @@ export function applyHoleResult(p: Profile, r: HoleResult): HoleOutcome {
     totalStars: totalStars(p),
     totalCoins: p.coins,
   };
+}
+
+/**
+ * 把一个地区的总杆数算进档案：只有比历史最好成绩更低时才覆盖，
+ * 成绩更高时保留原来的最好成绩。返回这次是不是刷新了最好成绩。
+ *
+ * 与 applyHoleResult 一样就地更新档案（调用方拿到结果直接存盘即可），
+ * 但不碰金币、统计与连击：地区成绩只是最好成绩，不参与奖励计算。
+ * 杆数不是正整数（地区没打完或数据损坏）时不记录。
+ */
+export function applyRegionResult(p: Profile, regionId: string, strokes: number): RegionOutcome {
+  const score = intValue(strokes, 0, 0, 999);
+  if (!p.bestByRegion) p.bestByRegion = {};
+  const table = p.bestByRegion;
+  const prev = table[regionId];
+  if (score <= 0) {
+    return { strokes: score, newRecord: false, best: typeof prev === "number" ? prev : 0 };
+  }
+  if (prev === undefined || score < prev) {
+    table[regionId] = score;
+    return { strokes: score, newRecord: true, best: score };
+  }
+  return { strokes: score, newRecord: false, best: prev };
 }

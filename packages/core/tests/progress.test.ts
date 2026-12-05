@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   applyHoleResult,
+  applyRegionResult,
   defaultProfile,
   type HoleResult,
   holeReward,
@@ -307,4 +308,79 @@ test("默认档案：各项都是零", () => {
   expect(p.stats.streak).toBe(0);
   expect(p.stats.streakBest).toBe(0);
   expect(totalStars(p)).toBe(0);
+  expect(p.bestByRegion).toEqual({});
+});
+
+/* ---------- 地区最好成绩 ---------- */
+
+test("地区成绩：第一次记档，之后只有更低的杆数才刷新最好成绩", () => {
+  const p = defaultProfile();
+  const first = applyRegionResult(p, "desert-canyon", 12);
+  expect(first.newRecord).toBe(true);
+  expect(first.best).toBe(12);
+  expect(p.bestByRegion?.["desert-canyon"]).toBe(12);
+
+  // 成绩更高：保留原来的最好成绩
+  const worse = applyRegionResult(p, "desert-canyon", 15);
+  expect(worse.newRecord).toBe(false);
+  expect(worse.best).toBe(12);
+  expect(p.bestByRegion?.["desert-canyon"]).toBe(12);
+
+  // 同样的杆数也不算刷新
+  const same = applyRegionResult(p, "desert-canyon", 12);
+  expect(same.newRecord).toBe(false);
+  expect(same.best).toBe(12);
+
+  // 更低：刷新
+  const better = applyRegionResult(p, "desert-canyon", 10);
+  expect(better.newRecord).toBe(true);
+  expect(better.best).toBe(10);
+  expect(p.bestByRegion?.["desert-canyon"]).toBe(10);
+
+  // 别的地区互不影响
+  const other = applyRegionResult(p, "sakura-court", 14);
+  expect(other.newRecord).toBe(true);
+  expect(other.best).toBe(14);
+  expect(p.bestByRegion?.["sakura-court"]).toBe(14);
+  expect(p.bestByRegion?.["desert-canyon"]).toBe(10);
+});
+
+test("地区成绩：不改金币、统计与连击", () => {
+  const p = defaultProfile();
+  applyRegionResult(p, "morning-bay", 11);
+  expect(p.coins).toBe(0);
+  expect(p.stats.holes).toBe(0);
+  expect(p.stats.streak).toBe(0);
+  expect(p.stats.rounds).toBe(0);
+});
+
+test("地区成绩：非法杆数不记录", () => {
+  const p = defaultProfile();
+  const zero = applyRegionResult(p, "morning-bay", 0);
+  expect(zero.newRecord).toBe(false);
+  expect(zero.best).toBe(0);
+  expect(p.bestByRegion?.["morning-bay"]).toBeUndefined();
+
+  const bad = applyRegionResult(p, "morning-bay", Number.NaN);
+  expect(bad.newRecord).toBe(false);
+  expect(p.bestByRegion?.["morning-bay"]).toBeUndefined();
+});
+
+test("读档：旧档没有地区最好成绩时补一张空表，旧成绩照旧能用", () => {
+  const p = sanitizeProfile({ coins: 10, holes: { "morning-bay:0": { best: 2, stars: 3 } } });
+  expect(p.bestByRegion).toEqual({});
+  expect(p.holes["morning-bay:0"].best).toBe(2);
+});
+
+test("读档：地区最好成绩的坏值被丢掉", () => {
+  const p = sanitizeProfile({
+    bestByRegion: {
+      "morning-bay": 12,
+      "pine-bend": 0,
+      "mirror-lake": -3,
+      "desert-canyon": "十",
+      "sakura-court": 11.8,
+    },
+  });
+  expect(p.bestByRegion).toEqual({ "morning-bay": 12, "sakura-court": 11 });
 });
