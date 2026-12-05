@@ -17,6 +17,8 @@ import { chromium } from "playwright";
  *   · 飞行窗口：物理与渲染模块参与判定；界面（apps/game/src/ui、packages/ui）是事件驱动的
  *     DOM 操作，不参与判定；
  *   · audio.ts 整个文件不参与判定：Web Audio 节点本身就在分配。
+ *   · 窗口边界：清零、执行与采样三个命令连续发出（见 sampleWindow），窗口只含
+ *     同步执行的稳态帧；定时器与 rAF 落在窗口之外。
  * 事件驱动、确实要分配的个别位置，在该行加 "// alloc-ok: 原因" 显式豁免。
  *
  * 需要未压缩构建（保留函数名与模块注释）：bun run test:hot 会先构建到 dist-hot/。
@@ -72,7 +74,7 @@ const PATTERNS: Array<[string, RegExp]> = [
   ["new", /\bnew\s+[A-Za-z_$]/],
   ["closure", /=>|\bfunction\b/],
   ["template", /\x60/],
-  ["object", /(?:=|\breturn|\(|,|\?)\s*\{\s*(?:[A-Za-z_$"'\[]|$)/],
+  ["object", /(?:=|\breturn|\(|,|\?)\s*\{\s*(?:[A-Za-z_$"'[]|$)/],
   ["array", /(?:=|\breturn|\(|,|\?)\s*\[\s*(?:[^\]]|$)/],
   ["spread", /\.\.\./],
   [
@@ -282,10 +284,31 @@ await client.send("Profiler.takePreciseCoverage"); // 清零：丢弃加载阶�
 const executed = new Map<string, Set<string>>();
 
 async function sampleWindow(label: string, fn: () => unknown): Promise<void> {
-  // 先清零：窗口之间发生的事（点击开始、切换球洞等）不算进这个窗口
-  await client.send("Profiler.takePreciseCoverage");
-  const info = await page.evaluate(fn);
-  const { result } = await client.send("Profiler.takePreciseCoverage");
+  // 三个命令走同一个 CDP 会话、连续发出：清零 → 执行窗口 → 采样。
+  // 中间不等回应，渲染进程背靠背处理，事件循环没有空隙跑定时器或 rAF，
+  // 所以窗口里只有那段同步执行的稳态帧代码；窗口之间发生的事（点击开始、
+  // 切换球洞、提示到点隐藏）也都不会算进来。
+  // 逐个等待时，慢机器上窗口里的同步代码要跑十几秒，到期的定时器会落进
+  // 两次往返之间的空隙而被算进窗口（开洞提示的隐藏定时器就这样让远端误报过）。
+  const reset = client.send("Profiler.takePreciseCoverage");
+  const run = client.send("Runtime.evaluate", {
+    expression: "(" + fn.toString() + ")()",
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  const take = client.send("Profiler.takePreciseCoverage");
+  const [, evaluated, sampled] = await Promise.all([reset, run, take]);
+  if (evaluated.exceptionDetails) {
+    const detail = evaluated.exceptionDetails;
+    throw new Error(
+      "窗口 " +
+        label +
+        " 执行失败：" +
+        (detail.exception?.description ?? detail.text ?? "未知错误"),
+    );
+  }
+  const info = evaluated.result.value;
+  const { result } = sampled;
   const keys = new Set<string>();
   let calls = 0;
   for (const script of result) {

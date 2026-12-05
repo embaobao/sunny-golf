@@ -19,6 +19,8 @@ export function createToast(store: UIStore): HTMLElement {
   );
 
   let timer = 0;
+  /** 已经写进正文的提示 id：同一条提示只重建一次正文 */
+  let shownId = -1;
   store.watch(
     (s) => s.toast,
     (toast) => {
@@ -27,16 +29,20 @@ export function createToast(store: UIStore): HTMLElement {
         el.dataset.on = "false";
         return;
       }
-      clear(body);
-      body.appendChild(document.createTextNode(toast.title));
-      if (toast.sub)
-        body.appendChild(
-          h(
-            "small",
-            { class: "mt-0.5 block text-[.4em] font-extrabold tracking-[.06em]" },
-            toast.sub,
-          ),
-        );
+      // 换了一条提示才重建正文；隐藏（定时器到点）只改 data-on，不再动节点
+      if (toast.id !== shownId) {
+        shownId = toast.id;
+        clear(body);
+        body.appendChild(document.createTextNode(toast.title));
+        if (toast.sub)
+          body.appendChild(
+            h(
+              "small",
+              { class: "mt-0.5 block text-[.4em] font-extrabold tracking-[.06em]" },
+              toast.sub,
+            ),
+          );
+      }
       el.dataset.tone = toast.tone;
       el.dataset.on = toast.on ? "true" : "false";
       if (toast.on) {
