@@ -13,12 +13,16 @@
 | Effects | `apps/game/src/effects.ts` | 粒子与扩散光环 |
 | feel-core | `apps/game/src/feel-core.ts` | 手感与反馈的纯函数：挥杆角度与时长、命中停顿、镜头后拉与视场角、震动创伤值、慢动作目标、振动时长 |
 | Haptics | `apps/game/src/haptics.ts` | 振动反馈：能力探测、开关、按类别播放与间隔限制 |
-| Settings | `apps/game/src/settings.ts` | 玩家设置的读写与启动应用 |
+| Settings | `apps/game/src/settings.ts` | 玩家设置的读写与启动应用：音效、振动、镜头震动、预览含风 |
+| 档案与奖励 | `packages/core/src/progress.ts`、`apps/game/src/profile.ts` | 星级、金币、连击、能量与道具库存的规则在 core；`localStorage` 的读写与坏档清洗在 game |
+| 小动物 | `apps/game/src/course/animals-layout.ts`、`apps/game/src/course/animals.ts` | 鸭、兔、松鼠、鸟、蝴蝶：布局由洞的种子派生，每个物种一个 `InstancedMesh`；不参与物理 |
+| 道具与能量 | `apps/game/src/items.ts` | 超级击球、磁力进洞、瞄准镜的待发状态与重打快照；规则（能量怎么来、兑换价、库存上限）在 core |
+| 关卡求解 | `packages/levels/src/solver.ts`、`packages/levels/src/cli/check-levels.ts` | 带回溯与搜索预算的自动求解，输出建议标准杆、难度与搜索节点数 |
 | ClubModel | `apps/game/src/club.ts` | 程序化球杆：后拉、下挥、随挥、淡出 |
 | Trail | `apps/game/src/trail.ts` | 飞行拖尾丝带 |
 | SpeedLines | `apps/game/src/speed-lines.ts` | 速度线 |
 | Confetti | `apps/game/src/confetti.ts` | 进洞彩带 |
-| Wind | `apps/game/src/wind.ts` | 环境风粒子（只在开局后显示） |
+| Wind | `apps/game/src/wind.ts`、`ui/components/wind-pill.ts` | 环境风粒子与风标（只在开局后显示）；风对球的作用在 `BallPhysics` 与 `CourseBuilder` 里 |
 | AimGuide | `apps/game/src/aim.ts` | 方向指示线、弹道预览、落点标记 |
 | CameraController | `apps/game/src/camera.ts` | 跟随、俯视、菜单环绕、进洞环绕 |
 | InputController | `apps/game/src/input.ts` | 触摸、鼠标、键盘，多点触控保护 |
@@ -31,7 +35,7 @@
 | perf-core | `apps/game/src/perf-core.ts` | 画质档位链、自动降档、地址栏参数与起始档位的纯逻辑（可在 Bun 里单测） |
 | Quality | `apps/game/src/quality.ts` | 画质档位的接线：设备能力、渲染管线、每帧帧时间、降档提示 |
 | Perf | `apps/game/src/perf.ts` | 帧率浮层（`?fps=1`） |
-| 关卡数据 | `packages/levels/src/*.json` | 三个球场包，浏览器产物只带数据、不带校验器 |
+| 关卡数据 | `packages/levels/src/*.json` | 三个球场包共九洞，浏览器产物只带数据、不带校验器与求解器 |
 
 ## 界面层
 
@@ -91,6 +95,6 @@ boot → menu → aiming → charging → ballFlying → ballRolling →（penal
 | 击球瞬间 | `game.ts`、`effects.ts`、`camera.ts` | 松手后先下挥（至少渲染 2 帧），接触时给球初速度、命中停顿、冲击环、镜头震动、振动与音效；停顿结束的那一帧球杆进入随挥 |
 | 振动 | `haptics.ts` | 蓄力每跨一档、击球、落地、撞树、落水、出界、进洞各有时长；设备不支持时自动降级 |
 | 动态 | `trail.ts`、`speed-lines.ts`、`effects.ts`、`confetti.ts`、`wind.ts` | 飞行拖尾丝带、速度线、按地表变化的落地粒子（草屑 / 沙尘 / 水）、进洞彩带与慢动作、环境风粒子 |
-| 设置 | `settings.ts`、`ui/components/pause-screen.ts` | 音效 / 振动 / 镜头震动三个开关，持久化到 `localStorage` |
+| 设置 | `settings.ts`、`ui/components/pause-screen.ts` | 音效 / 振动 / 镜头震动 / 预览含风四个开关，持久化到 `localStorage` |
 
 手感数值集中在 `feel-core.ts` 的纯函数里（`Config.FEEL` 提供参数），特效数量乘画质档位的 `fx` 预算。菜单状态下不显示球杆、拖尾、速度线、彩带与风粒子。
