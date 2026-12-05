@@ -12,19 +12,25 @@ import {
   h,
 } from "@sunny-golf/ui";
 import type { UIStore } from "../store";
+import { holeCountText } from "../text";
 import type { SummaryData } from "../types";
 
 const EMPTY: SummaryData = { rows: [], total: 0, parTotal: 0, diff: 0, bestText: "" };
 
 // 横屏矮屏（short-landscape）下行高与内边距都写死成与字体无关的值：
 // 行高不写死时，Linux 与 Windows 的中文字体度量不同，远端 CI 上表格会高出十几像素、面板要滚动。
+// 九洞的表格有十行，再加一道高度上限：表格超高时在表格这一块里滚动，面板本身不被撑开。
 const cell =
   "border-b border-ink/10 px-1 py-2 tabular-nums " +
-  "short-landscape:py-[3px] short-landscape:leading-[1.3]";
+  "short-landscape:py-[1px] short-landscape:leading-[1.15]";
 const head =
   "border-b-[1.5px] border-ink/18 px-1 py-1.5 text-left text-[11px] font-extrabold tracking-[.08em] text-ink-soft " +
-  "short-landscape:py-1 short-landscape:leading-[1.3]";
-const totalCell = "px-1 py-2 tabular-nums short-landscape:py-[3px] short-landscape:leading-[1.3]";
+  "short-landscape:py-[1px] short-landscape:leading-[1.15]";
+const totalCell = "px-1 py-2 tabular-nums short-landscape:py-[1px] short-landscape:leading-[1.15]";
+// 表格区域的高度上限：矮横屏下十行放不下时，超出的部分在这里滚动
+const tableWrap =
+  "short-landscape:max-h-[132px] short-landscape:overflow-y-auto " +
+  "short-landscape:overscroll-contain";
 
 function toneOf(diff: number): "under" | "over" | "neutral" {
   return diff < 0 ? "under" : diff > 0 ? "over" : "neutral";
@@ -41,7 +47,7 @@ function createRow(
   const td = total ? totalCell : cell;
   return h(
     "tr",
-    { class: total ? "text-[16px] font-black" : "" },
+    { class: total ? "text-[16px] font-black short-landscape:text-[13px]" : "" },
     h("td", { class: td }, label),
     h("td", { class: td }, par),
     h("td", { class: td }, strokes),
@@ -101,26 +107,32 @@ export function createSummaryScreen(store: UIStore): HTMLElement {
   screen.el.appendChild(
     createPanel({
       children: [
-        createPanelKicker("三洞巡回赛 · 完赛"),
+        createPanelKicker(holeCountText() + "巡回赛 · 完赛"),
         title,
         relation,
         round,
         h(
-          "table",
-          { class: "w-full border-collapse text-[14.5px] font-bold short-landscape:text-[13.5px]" },
+          "div",
+          { class: tableWrap },
           h(
-            "thead",
-            null,
+            "table",
+            {
+              class: "w-full border-collapse text-[14.5px] font-bold short-landscape:text-[12px]",
+            },
             h(
-              "tr",
+              "thead",
               null,
-              h("th", { class: head }, "球洞"),
-              h("th", { class: head }, "标准杆"),
-              h("th", { class: head }, "杆数"),
-              h("th", { class: `${head} text-right` }, "成绩"),
+              h(
+                "tr",
+                null,
+                h("th", { class: head }, "球洞"),
+                h("th", { class: head }, "标准杆"),
+                h("th", { class: head }, "杆数"),
+                h("th", { class: `${head} text-right` }, "成绩"),
+              ),
             ),
+            body,
           ),
-          body,
         ),
         best,
         createPanelActions(restart),

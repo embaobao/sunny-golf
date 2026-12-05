@@ -45,17 +45,24 @@ const HOLE_PANEL = {
   newRecord: true,
   streak: 2,
 };
+// 总结算用九洞的真实行数：洞多了表格才会变高，布局检查才算数
 const SUMMARY = {
   rows: [
     { name: "晨露湾", par: 3, strokes: 2, diff: -1, tag: "小鸟" },
+    { name: "潮汐沙丘", par: 4, strokes: 4, diff: 0, tag: "标准杆" },
+    { name: "灯塔岬", par: 5, strokes: 5, diff: 0, tag: "标准杆" },
     { name: "松风拐角", par: 4, strokes: 4, diff: 0, tag: "标准杆" },
-    { name: "镜湖长廊", par: 5, strokes: 7, diff: 2, tag: "+2" },
+    { name: "密林小径", par: 4, strokes: 6, diff: 2, tag: "+2" },
+    { name: "风口", par: 3, strokes: 3, diff: 0, tag: "标准杆" },
+    { name: "镜湖长廊", par: 5, strokes: 6, diff: 1, tag: "+1" },
+    { name: "湖心岛", par: 3, strokes: 2, diff: -1, tag: "小鸟" },
+    { name: "长廊", par: 5, strokes: 5, diff: 0, tag: "标准杆" },
   ],
-  total: 13,
-  parTotal: 12,
+  total: 37,
+  parTotal: 36,
   diff: 1,
   bestText: "刷新个人最佳！",
-  stars: 6,
+  stars: 24,
   coins: 128,
   streak: 2,
 };
@@ -194,6 +201,16 @@ function audit(page: Page, viewport: string, state: string): Promise<string[]> {
 
       if (state === "summary") {
         inViewport(q('[data-slot="round-totals"]'), "本轮统计");
+        // 九洞 + 合计共十行，矮横屏放不下：表格区域自己滚动（summary-screen 的 max-h），
+        // 面板本身仍然不允许溢出。表格比容器高时，容器必须可滚动。
+        const table = openScreen?.querySelector("table") ?? null;
+        const wrap = table?.parentElement ?? null;
+        if (table && wrap && table.scrollHeight > wrap.clientHeight + 1) {
+          const overflowY = getComputedStyle(wrap).overflowY;
+          if (overflowY !== "auto" && overflowY !== "scroll") {
+            found.push(`${tag}: 总结算表格超高但表格区域不能滚动（overflow-y=${overflowY}）`);
+          }
+        }
       }
 
       if (state === "pause") {
