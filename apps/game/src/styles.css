@@ -94,12 +94,20 @@
   text-align: center;
   background: linear-gradient(180deg, #5db4ff 0%, #bfe6ff 62%, #e9f8ff 100%);
   transition:
-    opacity 0.5s ease,
-    visibility 0s linear 0.5s;
+    opacity 0.42s ease 0.14s,
+    visibility 0s linear 0.56s;
 }
 .boot.is-done {
   opacity: 0;
   visibility: hidden;
+}
+/* 交接分两步：先让标题、进度条与提示淡出，再让底色淡出露出开始界面。
+   否则居中的启动标题会在开始界面的说明卡上方多停留半秒。 */
+.boot > div {
+  transition: opacity 0.14s ease;
+}
+.boot.is-done > div {
+  opacity: 0;
 }
 .boot__title {
   margin: 0 0 6px;
