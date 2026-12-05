@@ -2,7 +2,15 @@ export * from "./config";
 export * from "./course-model";
 // 关卡 schema 只在 Node 侧使用（关卡校验器 / 测试），通过 @sunny-golf/core/level-schema 引入，
 // 避免 zod 被打进浏览器产物。这里只做类型转发。
-export type { CircleDef, GreenDef, HoleDef, LevelPack, TreeDef, WindDef } from "./level-schema";
+export type {
+  CircleDef,
+  GreenDef,
+  HoleDef,
+  LevelPack,
+  ThemeId,
+  TreeDef,
+  WindDef,
+} from "./level-schema";
 export * from "./physics";
 export * from "./progress";
 export * from "./types";

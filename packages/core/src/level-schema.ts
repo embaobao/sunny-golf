@@ -9,9 +9,24 @@ const Vec2Schema = z.object({ x: z.number(), z: z.number() });
 
 const CircleSchema = Vec2Schema.extend({ r: z.number().positive() });
 
+/**
+ * 主题 id：决定这一洞的配色、植被、水体、天空与光照。
+ * 洞可以自带 theme，缺省时用球场包的 theme，再缺省就是 meadow（1.0 的晨露草地）。
+ */
+export const ThemeIdSchema = z.enum(["meadow", "desert", "sakura", "snow"]);
+
+/**
+ * 树种：
+ *   · pine  松树（锥形树冠）
+ *   · round 圆冠树
+ *   · cactus 仙人掌（柱身，只走树干圆柱碰撞）
+ *   · rock   岩石（地面矮圆柱，只走树干圆柱碰撞）
+ */
+export const TreeTypeSchema = z.enum(["pine", "round", "cactus", "rock"]);
+
 const TreeDefSchema = Vec2Schema.extend({
   s: z.number().positive().optional(),
-  type: z.enum(["pine", "round"]).optional(),
+  type: TreeTypeSchema.optional(),
 });
 
 const GreenDefSchema = Vec2Schema.extend({
@@ -51,15 +66,21 @@ export const HoleDefSchema = z.object({
    * 缺省 false（1.0 行为：任何低于水位的地形都算水）；第 1 洞保持缺省以守住菜单基线与 parity。
    */
   waterStrict: z.boolean().optional(),
+  /** 本洞的主题；缺省时用球场包的 theme，再缺省是 meadow */
+  theme: ThemeIdSchema.optional(),
 });
 
 export const LevelPackSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  /** 本包所有洞的默认主题；洞自身的 theme 优先 */
+  theme: ThemeIdSchema.optional(),
   holes: z.array(HoleDefSchema).min(1),
 });
 
 export type Vec2 = z.infer<typeof Vec2Schema>;
+export type ThemeId = z.infer<typeof ThemeIdSchema>;
+export type TreeType = z.infer<typeof TreeTypeSchema>;
 export type CircleDef = z.infer<typeof CircleSchema>;
 export type TreeDef = z.infer<typeof TreeDefSchema>;
 export type GreenDef = z.infer<typeof GreenDefSchema>;

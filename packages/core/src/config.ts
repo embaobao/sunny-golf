@@ -1,4 +1,13 @@
-import type { Club, ItemDef, ItemId, SurfaceKey, SurfaceParams, SurfaceType } from "./types";
+import type {
+  Club,
+  ItemDef,
+  ItemId,
+  SurfaceKey,
+  SurfaceParams,
+  SurfaceType,
+  ThemeId,
+  TreeType,
+} from "./types";
 
 /* =========================================================
  * 仿真可调参数
@@ -215,6 +224,30 @@ export const FOREST = {
   /** 平均间距 */
   spacing: 4.4,
 } as const;
+
+/* ---------- 主题的森林带树种配比 ---------- */
+/**
+ * 每棵场外树的类型按累计阈值抽样：先抽尺寸，再抽类型（两次抽样，顺序固定）。
+ *   meadow  松树与圆冠树，比例与 1.0 一致
+ *   desert  仙人掌与岩石
+ *   sakura  圆冠树（客户端渲染成樱花 / 枫树）
+ *   snow    松树（客户端渲染成覆雪松）与圆冠树
+ */
+export const TREE_MIX: Readonly<Record<ThemeId, readonly { type: TreeType; p: number }[]>> = {
+  meadow: [
+    { type: "pine", p: 0.6 },
+    { type: "round", p: 0.4 },
+  ],
+  desert: [
+    { type: "cactus", p: 0.62 },
+    { type: "rock", p: 0.38 },
+  ],
+  sakura: [{ type: "round", p: 1 }],
+  snow: [
+    { type: "pine", p: 0.78 },
+    { type: "round", p: 0.22 },
+  ],
+};
 
 /* ---------- 瞄准预览 ---------- */
 export const PREVIEW = {

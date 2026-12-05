@@ -1,4 +1,4 @@
-import type { GreenDef, HoleDef } from "./level-schema";
+import type { GreenDef, HoleDef, ThemeId, TreeType } from "./level-schema";
 
 /** 平面坐标：x 向右，z 向屏幕内（球洞沿 -Z 延伸），单位米 */
 export interface Vec2 {
@@ -62,7 +62,8 @@ export interface ItemDef {
   max: number;
 }
 
-export type TreeType = "pine" | "round";
+// 主题与树种的取值来自 schema（level-schema.ts），这里只做类型转发：zod 不进浏览器包
+export type { ThemeId, TreeType };
 
 export interface Tree {
   x: number;

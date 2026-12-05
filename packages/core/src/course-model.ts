@@ -1,10 +1,11 @@
-import { FOREST, TERRAIN } from "./config";
+import { FOREST, TERRAIN, TREE_MIX } from "./config";
 import type { HoleDef, WindDef } from "./level-schema";
 import type {
   CourseBounds,
   CourseModel,
   CourseOverrides,
   SurfaceKey,
+  ThemeId,
   Tree,
   TreeType,
   Vec2,
@@ -158,23 +159,47 @@ export function createModel(def: HoleDef, index: number, overrides?: CourseOverr
 
   /* ---------- 树木：场内障碍树 + 场外森林带 ---------- */
   const trees: Tree[] = [];
+  /**
+   * 各类型的树参数。cactus 与 rock 没有树冠（canopyR = 0），
+   * 因此只走树干圆柱碰撞，physics.ts 不需要为它们加分支。
+   */
   function addTree(x: number, z: number, s: number, type: TreeType): void {
     const pine = type === "pine";
+    const round = type === "round";
     trees.push({
       x: x,
       z: z,
       s: s,
       type: type,
-      trunkR: (pine ? 0.26 : 0.3) * s, // 树干半径（碰撞用）
-      trunkH: (pine ? 1.7 : 2.3) * s, // 树干高度
-      canopyY: (pine ? 4.3 : 4.1) * s, // 树冠球心高度
-      canopyR: (pine ? 1.75 : 2.2) * s, // 树冠球半径
+      trunkR: (pine ? 0.26 : round ? 0.3 : type === "cactus" ? 0.42 : 1.25) * s, // 树干半径（碰撞用）
+      trunkH: (pine ? 1.7 : round ? 2.3 : type === "cactus" ? 3.6 : 1.3) * s, // 树干高度
+      canopyY: pine ? 4.3 * s : round ? 4.1 * s : 0, // 树冠球心高度
+      canopyR: (pine ? 1.75 : round ? 2.2 : 0) * s, // 树冠球半径
       tint: rng(), // 颜色 / 朝向的随机量
     });
   }
   for (let i = 0; i < def.trees.length; i++) {
     const t = def.trees[i];
     addTree(t.x, t.z, t.s || 1, t.type || "round");
+  }
+
+  // 本洞的主题：洞自身 → 球场包 → meadow（球场包的主题在 packages/levels 展开时写进洞）
+  const theme: ThemeId = def.theme ?? "meadow";
+
+  /**
+   * 森林带的树种抽样。meadow 保留 1.0 的表达式与抽样顺序
+   * （菜单基线与 parity 依赖森林带逐位一致），其余主题按累计阈值选。
+   */
+  function sampleTreeType(): TreeType {
+    if (theme === "meadow") return rng() < 0.6 ? "pine" : "round";
+    const r = rng();
+    const mix = TREE_MIX[theme];
+    let acc = 0;
+    for (let i = 0; i < mix.length; i++) {
+      acc += mix[i].p;
+      if (r < acc) return mix[i].type;
+    }
+    return mix[mix.length - 1].type;
   }
 
   let perimeter = Math.PI * 2 * def.roughWidth;
@@ -198,7 +223,8 @@ export function createModel(def: HoleDef, index: number, overrides?: CourseOverr
       }
     }
     if (crowded) continue;
-    addTree(x, z, 0.85 + rng() * 0.65, rng() < 0.6 ? "pine" : "round");
+    // 每棵树两次抽样：先尺寸后类型（顺序固定，改动会连带改变森林带）
+    addTree(x, z, 0.85 + rng() * 0.65, sampleTreeType());
     placed++;
   }
 
