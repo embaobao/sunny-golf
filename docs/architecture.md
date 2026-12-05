@@ -7,7 +7,10 @@
 | Config | `apps/game/src/config.ts` | 客户端可调参数：输入、相机、渲染、配色 |
 | Utils | `packages/core/src/utils.ts` | 数学工具、带种子的随机数，客户端直接具名导入 |
 | GameState | `apps/game/src/state.ts` | 有限状态机 |
-| CourseBuilder | `packages/core/src/course-model.ts`、`apps/game/src/course/meshes.ts` | `course-model.ts` 纯数据模型（高度、地面类型、坡度、树）；`meshes.ts` 网格与材质 |
+| CourseBuilder | `packages/core/src/course-model.ts`、`apps/game/src/course/meshes.ts` | `course-model.ts` 纯数据模型（高度、地面类型、坡度、树）；`meshes.ts` 网格与材质，按主题取调色板与光照 |
+| 主题 | `apps/game/src/course/themes/**` | 一套主题 = 配色、光照、雾、水体、树与点缀物的参数表。`getTheme(id)` 按主题取值；`meadow` 的每个值都引用 `Config` 里的同名常量（与 1.0 逐位一致），其余主题各自一份。主题只放数据，不放逻辑 |
+| 植被 | `apps/game/src/course/vegetation.ts` | 程序化建模库：按主题给树建模，全部用 `InstancedMesh`。松树与圆冠树沿用 1.0 的几何参数与 HSL 偏移；另有仙人掌、岩石、樱花与枫树、覆雪松树、枯树 |
+| 点缀物 | `apps/game/src/course/decor.ts`、`apps/game/src/course/placement.ts` | 草丛、花与灌木：位置由 `createRng(def.seed ^ 常量)` 派生，只落在长草与出界区；菜单状态隐藏。`placement.ts` 是「沿球道取点」的纯计算，植被与点缀物共用 |
 | SceneManager | `apps/game/src/scene.ts` | 渲染器、场景、光照、天空、云、远山 |
 | BallPhysics | `packages/core/src/physics.ts` | 固定步长积分、弹跳、滚动、落水、出界、进洞、预览模拟 |
 | Effects | `apps/game/src/effects.ts` | 粒子与扩散光环 |
@@ -35,7 +38,15 @@
 | perf-core | `apps/game/src/perf-core.ts` | 画质档位链、自动降档、地址栏参数与起始档位的纯逻辑（可在 Bun 里单测） |
 | Quality | `apps/game/src/quality.ts` | 画质档位的接线：设备能力、渲染管线、每帧帧时间、降档提示 |
 | Perf | `apps/game/src/perf.ts` | 帧率浮层（`?fps=1`） |
-| 关卡数据 | `packages/levels/src/*.json` | 三个球场包共九洞，浏览器产物只带数据、不带校验器与求解器 |
+| 关卡数据 | `packages/levels/src/*.json` | 六个球场包共十二洞，浏览器产物只带数据、不带校验器与求解器。`flattenPacks()` 把球场包展开成洞，并合并主题（洞自身 → 包 → meadow），运行时与关卡校验用同一份展开结果 |
+
+## 主题系统与建模库
+
+主题是「一套场景参数」：`apps/game/src/course/themes/` 下每个主题一份参数表（调色板、光照、雾、水体材质、树的造型、点缀物配色），`getTheme(id)` 按 id 取。
+
+- **数据流**：关卡数据（球场包的 `theme` → 洞的 `theme`）→ `packages/levels` 的 `flattenPacks()` 合并出生效主题 → 球场模型带上主题 → `meshes.ts` 按主题建场，`scene.ts` 的 `setTheme()` 按主题换天空、雾、光照与远景。
+- **模块边界**：`themes/` 只放参数，不碰 three.js；`vegetation.ts` 与 `decor.ts` 负责建模，位置一律由种子派生（模拟过程不用 `Math.random`）；`meshes.ts` 只负责把参数组装成场景。
+- **不变量**：`meadow` 是 1.0 的样子——它的每个颜色都直接引用 `Config` 里的同名常量，树的几何参数、层高与 HSL 偏移与 1.0 逐位一致。菜单渲染的是第 1 洞，所以菜单画面必须与 1.0 逐像素一致；新增的场景元素（点缀物）在菜单状态隐藏。
 
 ## 界面层
 
