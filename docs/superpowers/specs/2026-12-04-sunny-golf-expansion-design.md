@@ -31,6 +31,8 @@
 
 ## 2. 需求拆解与里程碑
 
+> 执行顺序以 `docs/superpowers/plans/2026-12-05-handover-and-priorities.md` 第 5 节为准（2026-12-05 用户指示：关卡扩充与场景开发优先，其次场景彩蛋与技巧提示）。
+
 | 里程碑 | 内容 | 主要交付物 | 前置依赖 |
 | --- | --- | --- | --- |
 | M1 | 工程化、开源仓库与 monorepo | 模块化源码、monorepo 结构、单文件构建、关卡 JSON 与校验器、README / LICENSE / CI | 构建方式、GitHub 登录 |
