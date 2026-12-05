@@ -23,6 +23,13 @@ function expect(condition: boolean, message: string): void {
   if (!condition) problems.push("断言失败: " + message);
 }
 
+// 旧版的全局最好成绩：这个键之后只读，不再写入
+await page.addInitScript(() => {
+  if (!window.localStorage.getItem("sunny-golf-3d.best.v1")) {
+    window.localStorage.setItem("sunny-golf-3d.best.v1", "72");
+  }
+});
+
 await page.goto(file);
 await page.waitForFunction(
   () => {
@@ -46,8 +53,8 @@ const start = await page.evaluate(() => {
 });
 expect(start.title === "晴空高尔夫", "开始界面标题 " + JSON.stringify(start));
 expect(
-  start.texts.includes("十八洞巡回 · 触控挥杆 · 真实弹道"),
-  "开始界面副标题应按洞数生成，实际 " + JSON.stringify(start.texts),
+  start.texts.includes("六地区十八洞 · 触控挥杆 · 真实弹道"),
+  "开始界面副标题应按地区数与洞数生成，实际 " + JSON.stringify(start.texts),
 );
 expect(start.steps === 3, "玩法步骤应为 3 条");
 expect(start.button === "开始挥杆", "开始按钮文案");
@@ -88,10 +95,71 @@ expect(
   "菜单里 HUD 应完全透明，道具栏与能量格都不出现，实际 opacity=" + menuGear.hudOpacity,
 );
 
+/* ---------- 地区选择屏 ---------- */
 await page.getByRole("button", { name: "开始挥杆" }).click();
+await page.waitForFunction(
+  () => window.SunnyGolf.Game.getSnapshot().state === "regionSelect",
+  null,
+  { timeout: 15000 },
+);
+const regionSelect = await page.evaluate(() => {
+  const open = document.querySelector('[data-slot="screen"][data-open="true"]');
+  const cards = Array.from(document.querySelectorAll('[data-slot="region-card"]'));
+  return {
+    title: open?.querySelector("h2")?.textContent ?? null,
+    cards: cards.length,
+    names: cards.map((c) => c.querySelector('[data-slot="region-name"]')?.textContent ?? ""),
+    labels: cards.map((c) => c.getAttribute("aria-label") ?? ""),
+    holes: cards.map((c) => c.getAttribute("data-holes") ?? ""),
+    stars: cards.map((c) => c.getAttribute("data-stars") ?? ""),
+    best: cards.map((c) => c.getAttribute("data-best") ?? ""),
+    legacy: document.querySelector('[data-slot="legacy-best"]')?.textContent ?? null,
+    hudOn: document.querySelector('[data-slot="hud"]')?.getAttribute("data-on") ?? null,
+  };
+});
+expect(regionSelect.title === "选择地区", "地区选择屏标题 " + regionSelect.title);
+expect(regionSelect.cards === 6, "地区选择屏应有 6 张地区卡，实际 " + regionSelect.cards);
+expect(
+  regionSelect.names.join(",") === "晨露湾,松风拐角,镜湖长廊,沙漠峡谷,樱花庭院,雪峰",
+  "地区名与顺序 " + regionSelect.names.join(","),
+);
+expect(
+  regionSelect.holes.every((v) => v === "3"),
+  "每个地区都是三洞 " + regionSelect.holes.join(","),
+);
+expect(
+  regionSelect.stars.every((v) => v === "0"),
+  "新档案的地区星数应为 0 " + regionSelect.stars.join(","),
+);
+expect(
+  regionSelect.best.every((v) => v === ""),
+  "新档案的地区最好成绩应为空 " + regionSelect.best.join(","),
+);
+for (let i = 0; i < regionSelect.labels.length; i++) {
+  expect(
+    regionSelect.labels[i].includes(regionSelect.names[i]),
+    "地区卡的无障碍名称要含地区名 " + regionSelect.labels[i],
+  );
+}
+expect(
+  regionSelect.legacy === "旧版巡回最佳 72 杆",
+  "地区选择屏底部应显示旧版巡回最佳，实际 " + regionSelect.legacy,
+);
+expect(regionSelect.hudOn === "false", "地区选择屏时 HUD 应隐藏");
+
+/* ---------- 选一个地区开打 ---------- */
+await page.locator('[data-slot="region-card"][data-region="morning-bay"]').click();
 await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "aiming", null, {
   timeout: 15000,
 });
+const picked = await page.evaluate(() => {
+  const s = window.SunnyGolf.Game.getSnapshot();
+  return { region: s.region, regionName: s.regionName, hole: s.hole, tourIndex: s.tourIndex };
+});
+expect(picked.region === "morning-bay", "快照里的地区 id " + picked.region);
+expect(picked.regionName === "晨露湾", "快照里的地区名 " + picked.regionName);
+expect(picked.hole === 1, "快照里的洞号是地区内序号，实际 " + picked.hole);
+expect(picked.tourIndex === 0, "快照里的巡回下标 " + picked.tourIndex);
 
 /* ---------- HUD ---------- */
 const hud = await page.evaluate(() => {
@@ -99,7 +167,7 @@ const hud = await page.evaluate(() => {
   const checked = document.querySelectorAll('[data-slot="club-button"][aria-checked="true"]');
   return {
     hudOn: q('[data-slot="hud"]')?.getAttribute("data-on") ?? null,
-    hole: q('[data-slot="hole-card"] span')?.textContent ?? null,
+    hole: q('[data-slot="hole-label"]')?.textContent ?? null,
     clubs: document.querySelectorAll('[data-slot="club-button"]').length,
     checked: checked.length,
     toast: q('[data-slot="toast"]')?.textContent ?? null,
@@ -108,7 +176,7 @@ const hud = await page.evaluate(() => {
   };
 });
 expect(hud.hudOn === "true", "开局后 HUD 应显示");
-expect(hud.hole === "第 1 洞", "洞号应为「第 1 洞」，实际 " + hud.hole);
+expect(hud.hole === "晨露湾 · 第 1 洞", "洞号应为「晨露湾 · 第 1 洞」，实际 " + hud.hole);
 expect(hud.clubs === 3, "球杆按钮应为 3 个");
 expect(hud.checked === 1, "应只有一个选中的球杆");
 expect(hud.toastOn === "true" && (hud.toast ?? "").includes("第 1 洞"), "开局提示 " + hud.toast);
@@ -251,10 +319,236 @@ expect((await openTitles()).join(",") === "已暂停", "关闭玩法说明后应
 await page.getByRole("button", { name: "继续比赛" }).click();
 expect((await openTitles()).length === 0, "继续比赛后不应有打开的面板");
 
+/* ---------- 暂停面板的「重新开始」：重打当前地区，从该地区第一洞开始 ---------- */
+await page.getByRole("button", { name: "暂停" }).click();
+await page.waitForSelector('[data-slot="screen"][data-open="true"] [data-slot="panel"]');
+await page.getByRole("button", { name: "重新开始" }).click();
+await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "aiming", null, {
+  timeout: 15000,
+});
+const restarted = await page.evaluate(() => {
+  const s = window.SunnyGolf.Game.getSnapshot();
+  return {
+    hole: s.hole,
+    region: s.region,
+    regionName: s.regionName,
+    tourIndex: s.tourIndex,
+    label: document.querySelector('[data-slot="hole-label"]')?.textContent ?? null,
+    panels: document.querySelectorAll('[data-slot="screen"][data-open="true"]').length,
+  };
+});
+expect(restarted.hole === 1, "重新开始后应回到当前地区第 1 洞，实际 " + restarted.hole);
+expect(restarted.region === "morning-bay", "重新开始后地区不变，实际 " + restarted.region);
+expect(restarted.tourIndex === 0, "重新开始后巡回下标回到 0，实际 " + restarted.tourIndex);
+expect(restarted.label === "晨露湾 · 第 1 洞", "重新开始后的洞号 " + restarted.label);
+expect(restarted.panels === 0, "重新开始后不应有打开的面板");
+
+/* ---------- 地区巡回：选地区 → 三洞 → 地区总结算 → 下一地区 / 回到地区选择 ---------- */
+const regionFlow = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  d.freeze(true);
+  const open = () => document.querySelector('[data-slot="screen"][data-open="true"]');
+  const buttonLabels = () =>
+    Array.from(open()?.querySelectorAll('[data-slot="button"]') ?? []).map(
+      (b) => b.textContent ?? "",
+    );
+  const click = (label: string): boolean => {
+    const btn = Array.from(open()?.querySelectorAll('[data-slot="button"]') ?? []).find(
+      (b) => b.textContent === label,
+    );
+    if (!btn) return false;
+    (btn as HTMLElement).click();
+    return true;
+  };
+  const wait = (states: string[]): string => {
+    let n = 0;
+    while (!states.includes(G.Game.getSnapshot().state) && n < 600) {
+      d.advance(1, 1 / 60);
+      n++;
+    }
+    return G.Game.getSnapshot().state;
+  };
+  const pick = (id: string): boolean => {
+    const card = document.querySelector<HTMLElement>(
+      '[data-slot="region-card"][data-region="' + id + '"]',
+    );
+    if (!card) return false;
+    card.click();
+    return true;
+  };
+  /** 打一洞：推杆进洞 → 单洞结算 → 点主按钮进入下一洞或地区结算 */
+  const playHole = () => {
+    d.puttToHole();
+    let n = 0;
+    while (G.Game.getSnapshot().state !== "holeSummary" && n < 1200) {
+      d.advance(1, 1 / 60);
+      n++;
+    }
+    const panel = open();
+    const button = panel?.querySelector('[data-slot="button"]')?.textContent ?? "";
+    const out = {
+      kicker: panel?.querySelector("p")?.textContent ?? null,
+      button: button,
+      record: panel?.querySelector<HTMLElement>('[data-slot="new-record"]')?.hidden === true,
+    };
+    click(button);
+    wait(["aiming", "gameOver"]);
+    return out;
+  };
+  /** 打完一个地区的三洞，读地区结算面板 */
+  const playRegion = () => {
+    const holes = [playHole(), playHole(), playHole()];
+    const sum = open();
+    return {
+      holes: holes,
+      kicker: sum?.querySelector("p")?.textContent ?? null,
+      title: sum?.querySelector("h2")?.textContent ?? null,
+      rows: Array.from(sum?.querySelectorAll("tbody tr") ?? []).map((r) => r.textContent ?? ""),
+      buttons: buttonLabels(),
+      best: sum?.querySelectorAll("p")[2]?.textContent ?? null,
+    };
+  };
+
+  // 1) 晨露湾三洞 → 地区结算 → 回到地区选择
+  const first = playRegion();
+  const backClicked = click("回到地区选择");
+  const selectTitle = open()?.querySelector("h2")?.textContent ?? null;
+
+  // 2) 换一个地区（不是第一个）打三洞
+  const picked = pick("desert-canyon");
+  const state = wait(["aiming"]);
+  const snap = G.Game.getSnapshot();
+  const second = playRegion();
+
+  // 3) 「下一地区」进入下一个地区的第一洞
+  const nextClicked = click("下一地区");
+  const nextState = wait(["aiming"]);
+  const nextSnap = G.Game.getSnapshot();
+
+  // 4) 再打一个地区，回地区选择看卡片上的星数与最好成绩
+  const third = playRegion();
+  const backAgain = click("回到地区选择");
+  const cards = Array.from(document.querySelectorAll('[data-slot="region-card"]')).map((c) => ({
+    region: c.getAttribute("data-region") ?? "",
+    stars: c.getAttribute("data-stars") ?? "",
+    best: c.getAttribute("data-best") ?? "",
+    label: c.getAttribute("aria-label") ?? "",
+  }));
+  return {
+    first: first,
+    backClicked: backClicked,
+    selectTitle: selectTitle,
+    picked: picked,
+    state: state,
+    snap: {
+      region: snap.region,
+      regionName: snap.regionName,
+      hole: snap.hole,
+      tourIndex: snap.tourIndex,
+    },
+    second: second,
+    nextClicked: nextClicked,
+    nextState: nextState,
+    nextSnap: {
+      region: nextSnap.region,
+      regionName: nextSnap.regionName,
+      hole: nextSnap.hole,
+      tourIndex: nextSnap.tourIndex,
+    },
+    third: third,
+    backAgain: backAgain,
+    cards: cards,
+    legacy: window.localStorage.getItem("sunny-golf-3d.best.v1"),
+    bestByRegion: G.Profile.getProfile().bestByRegion ?? {},
+  };
+});
+expect(
+  regionFlow.first.buttons.join(",") === "下一地区,回到地区选择",
+  "地区结算按钮 " + regionFlow.first.buttons.join(","),
+);
+expect(
+  regionFlow.first.kicker === "「晨露湾」三洞巡回 · 完赛",
+  "晨露湾结算抬头 " + regionFlow.first.kicker,
+);
+expect(
+  regionFlow.first.rows.length === 4,
+  "晨露湾结算应是三行 + 合计，实际 " + regionFlow.first.rows.length,
+);
+expect(
+  (regionFlow.first.rows[3] ?? "").includes("合计"),
+  "最后一行应是合计 " + regionFlow.first.rows[3],
+);
+expect(
+  regionFlow.first.holes[0]?.kicker === "晨露湾 · 第 1 洞 · 晨露湾",
+  "第 1 洞抬头 " + regionFlow.first.holes[0]?.kicker,
+);
+expect(
+  regionFlow.first.holes[2]?.button === "查看地区成绩",
+  "地区最后一洞的按钮 " + regionFlow.first.holes[2]?.button,
+);
+expect(regionFlow.backClicked === true, "地区结算里应能回到地区选择");
+expect(regionFlow.selectTitle === "选择地区", "回到地区选择后的标题 " + regionFlow.selectTitle);
+expect(regionFlow.picked === true, "应能选中沙漠峡谷");
+expect(regionFlow.state === "aiming", "选地区后应进入瞄准状态，实际 " + regionFlow.state);
+expect(regionFlow.snap.region === "desert-canyon", "快照里的地区 " + regionFlow.snap.region);
+expect(regionFlow.snap.regionName === "沙漠峡谷", "快照里的地区名 " + regionFlow.snap.regionName);
+expect(regionFlow.snap.hole === 1, "快照里的洞号 " + regionFlow.snap.hole);
+expect(regionFlow.snap.tourIndex === 9, "沙漠峡谷第一洞的巡回下标 " + regionFlow.snap.tourIndex);
+expect(
+  regionFlow.second.kicker === "「沙漠峡谷」三洞巡回 · 完赛",
+  "沙漠峡谷结算抬头 " + regionFlow.second.kicker,
+);
+expect(
+  regionFlow.second.rows.length === 4,
+  "沙漠峡谷结算应是三行 + 合计，实际 " + regionFlow.second.rows.length,
+);
+expect(
+  regionFlow.second.buttons.join(",") === "下一地区,回到地区选择",
+  "沙漠峡谷结算按钮 " + regionFlow.second.buttons.join(","),
+);
+expect(
+  regionFlow.second.best === "刷新本地区最佳！",
+  "沙漠峡谷的地区最佳文案 " + regionFlow.second.best,
+);
+expect(regionFlow.nextClicked === true, "地区结算里应能点「下一地区」");
+expect(regionFlow.nextState === "aiming", "下一地区后应进入瞄准状态，实际 " + regionFlow.nextState);
+expect(regionFlow.nextSnap.region === "sakura-court", "下一个地区 " + regionFlow.nextSnap.region);
+expect(
+  regionFlow.nextSnap.regionName === "樱花庭院",
+  "下一个地区名 " + regionFlow.nextSnap.regionName,
+);
+expect(regionFlow.nextSnap.hole === 1, "下一个地区的第一洞 " + regionFlow.nextSnap.hole);
+expect(
+  regionFlow.nextSnap.tourIndex === 12,
+  "樱花庭院第一洞的巡回下标 " + regionFlow.nextSnap.tourIndex,
+);
+expect(regionFlow.backAgain === true, "地区结算里应能回到地区选择");
+const cardOf = (id: string) => regionFlow.cards.find((c) => c.region === id);
+expect(cardOf("desert-canyon")?.stars === "9", "沙漠峡谷的星数 " + cardOf("desert-canyon")?.stars);
+expect(
+  cardOf("desert-canyon")?.best === "3",
+  "沙漠峡谷的地区最佳 " + cardOf("desert-canyon")?.best,
+);
+expect(cardOf("sakura-court")?.stars === "9", "樱花庭院的星数 " + cardOf("sakura-court")?.stars);
+expect(cardOf("morning-bay")?.best === "3", "晨露湾的地区最佳 " + cardOf("morning-bay")?.best);
+expect(
+  (cardOf("desert-canyon")?.label ?? "").includes("沙漠峡谷"),
+  "地区卡的无障碍名称要含地区名 " + cardOf("desert-canyon")?.label,
+);
+expect(regionFlow.legacy === "72", "旧版巡回最好成绩不应被改写，实际 " + regionFlow.legacy);
+expect(
+  regionFlow.bestByRegion["desert-canyon"] === 3 &&
+    regionFlow.bestByRegion["sakura-court"] === 3 &&
+    regionFlow.bestByRegion["morning-bay"] === 3,
+  "档案里的地区最好成绩 " + JSON.stringify(regionFlow.bestByRegion),
+);
+
 /* ---------- 单洞成绩与总结算（直接调用 UIManager，避免依赖对局流程） ---------- */
 await page.evaluate(() =>
   window.SunnyGolf.UIManager.showHolePanel({
     index: 1,
+    regionName: "晨露湾",
     name: "晨露湾",
     par: 3,
     strokes: 2,
@@ -334,6 +628,12 @@ await page.waitForFunction(
   { timeout: 30000 },
 );
 await page.getByRole("button", { name: "开始挥杆" }).click();
+await page.waitForFunction(
+  () => window.SunnyGolf.Game.getSnapshot().state === "regionSelect",
+  null,
+  { timeout: 15000 },
+);
+await page.locator('[data-slot="region-card"][data-region="morning-bay"]').click();
 await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "aiming", null, {
   timeout: 15000,
 });
@@ -499,6 +799,7 @@ const wind = await page.evaluate(() => {
   const G = window.SunnyGolf;
   const d = G.Game._debug;
   // 主循环已冻结：两次瞄准的手势完全一致，只有风开关不同
+  G.GameState.force("aiming");
   d.loadHole(1);
   d.beginTurn();
   d.advance(2, 1 / 60);
@@ -540,6 +841,7 @@ const reward = await page.evaluate(() => {
   const G = window.SunnyGolf;
   const d = G.Game._debug;
   // 回到第 1 洞，用调试推杆把球送进洞：走真实的进洞判定与结算
+  G.GameState.force("aiming");
   d.loadHole(0);
   d.beginTurn();
   d.puttToHole();
@@ -554,6 +856,7 @@ const reward = await page.evaluate(() => {
     total: document.querySelector('[data-stat="coins"]')?.textContent ?? null,
     base: document.querySelector('[data-stat="coin-base"]')?.textContent ?? null,
     streak: document.querySelector('[data-stat="coin-streak"]')?.textContent ?? null,
+    streakBefore: G.Profile.getProfile().stats.streak,
     hud: document.querySelector('[data-slot="coin-value"]')?.textContent ?? null,
     coins: G.Game.getSnapshot().coins,
   };
@@ -561,8 +864,16 @@ const reward = await page.evaluate(() => {
 expect(reward.state === "holeSummary", "推杆进洞后应进入单洞结算，实际 " + reward.state);
 expect(reward.stars === 3, "一杆进洞应是 3 星，实际 " + reward.stars);
 expect(reward.base === "10", "基础金币应为 10，实际 " + reward.base);
-expect(reward.streak === "5", "连击金币应为 5，实际 " + reward.streak);
-expect(reward.total === "139", "一杆进洞合计应是 139 金币，实际 " + reward.total);
+// 连击金币 = 本洞之后的连击（最多 5 级）× 5；一杆进洞合计 = 10 + 24 + 100 + 连击金币
+const wantStreakCoins = Math.min(reward.streakBefore + 1, 5) * 5;
+expect(
+  reward.streak === String(wantStreakCoins),
+  "连击金币应为 " + wantStreakCoins + "，实际 " + reward.streak,
+);
+expect(
+  reward.total === String(10 + 24 + 100 + wantStreakCoins),
+  "一杆进洞合计应是 " + (10 + 24 + 100 + wantStreakCoins) + " 金币，实际 " + reward.total,
+);
 expect(reward.hud === String(reward.coins), "HUD 金币应与档案一致 " + JSON.stringify(reward));
 
 /* ---------- 存档：刷新后金币与星数仍然保留 ---------- */
@@ -582,53 +893,98 @@ const kept = await page.evaluate(() => ({
 }));
 expect(kept.coins === reward.coins, "刷新后金币应保留，实际 " + kept.coins);
 expect(kept.hud === String(reward.coins), "刷新后 HUD 金币应保留，实际 " + kept.hud);
-expect(kept.stars === "3", "刷新后累计星数应保留，实际 " + kept.stars);
+// 前面打过九个地区的洞（每洞三颗星）：累计星数应为 27
+expect(kept.stars === "27", "刷新后累计星数应保留，实际 " + kept.stars);
 
-/* ---------- 第二轮：真实流程走完九洞——连击跨轮累计，总结算累加轮数 ---------- */
+/* ---------- 一整轮六地区十八洞：连击跨地区累计，打完六个地区出总成绩 ---------- */
 await page.getByRole("button", { name: "开始挥杆" }).click();
-await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "aiming", null, {
-  timeout: 15000,
-});
-const second = await page.evaluate(() => {
+await page.waitForFunction(
+  () => window.SunnyGolf.Game.getSnapshot().state === "regionSelect",
+  null,
+  { timeout: 15000 },
+);
+const beforeTour = await page.evaluate(() => ({
+  coins: window.SunnyGolf.Game.getSnapshot().coins,
+  streak: window.SunnyGolf.Profile.getProfile().stats.streak,
+  holes: Object.keys(window.SunnyGolf.Profile.getProfile().holes),
+}));
+const tour = await page.evaluate(() => {
   const G = window.SunnyGolf;
   const d = G.Game._debug;
   d.freeze(true);
   const open = () => document.querySelector('[data-slot="screen"][data-open="true"]');
   const stat = (name: string) =>
     open()?.querySelector('[data-stat="' + name + '"]')?.textContent ?? null;
+  const click = (label: string): boolean => {
+    const btn = Array.from(open()?.querySelectorAll('[data-slot="button"]') ?? []).find(
+      (b) => b.textContent === label,
+    );
+    if (!btn) return false;
+    (btn as HTMLElement).click();
+    return true;
+  };
+  const wait = (states: string[]): string => {
+    let n = 0;
+    while (!states.includes(G.Game.getSnapshot().state) && n < 600) {
+      d.advance(1, 1 / 60);
+      n++;
+    }
+    return G.Game.getSnapshot().state;
+  };
   const holes: {
     button: string | null;
+    kicker: string | null;
     streak: string | null;
     total: string | null;
     record: boolean;
   }[] = [];
-  for (let i = 0; i < 18; i++) {
-    d.puttToHole();
-    let n = 0;
-    while (G.Game.getSnapshot().state !== "holeSummary" && n < 1200) {
-      d.advance(1, 1 / 60);
-      n++;
+  const summaries: { kicker: string | null; rows: number; button: string | null }[] = [];
+  // 从地区选择屏挑第一个地区，后面的地区用「下一地区」接上
+  document
+    .querySelector<HTMLElement>('[data-slot="region-card"][data-region="morning-bay"]')
+    ?.click();
+  wait(["aiming"]);
+  for (let r = 0; r < 6; r++) {
+    for (let i = 0; i < 3; i++) {
+      d.puttToHole();
+      let n = 0;
+      while (G.Game.getSnapshot().state !== "holeSummary" && n < 1200) {
+        d.advance(1, 1 / 60);
+        n++;
+      }
+      const panel = open();
+      const button = panel?.querySelector('[data-slot="button"]')?.textContent ?? "";
+      holes.push({
+        button: button,
+        kicker: panel?.querySelector("p")?.textContent ?? null,
+        streak: stat("coin-streak"),
+        total: stat("coins"),
+        record: panel?.querySelector<HTMLElement>('[data-slot="new-record"]')?.hidden === true,
+      });
+      // 点面板上的主按钮（下一洞 / 查看地区成绩）；转场由游戏内定时器推进
+      click(button);
+      wait(["aiming", "gameOver"]);
     }
-    const panel = open();
-    holes.push({
-      button: panel?.querySelector('[data-slot="button"]')?.textContent ?? null,
-      streak: stat("coin-streak"),
-      total: stat("coins"),
-      record: panel?.querySelector<HTMLElement>('[data-slot="new-record"]')?.hidden === true,
-    });
-    // 点面板上的主按钮（下一洞 / 查看总成绩）；转场由游戏内定时器推进
-    panel?.querySelector<HTMLElement>('[data-slot="button"]')?.click();
-    const end = i === 17 ? "gameOver" : "aiming";
-    n = 0;
-    while (G.Game.getSnapshot().state !== end && n < 600) {
-      d.advance(1, 1 / 60);
-      n++;
-    }
+    // 地区结算：三行 + 合计，主按钮是「下一地区」（最后一个地区是「查看总成绩」）
+    const sum = open();
+    const summary = {
+      kicker: sum?.querySelector("p")?.textContent ?? null,
+      rows: sum?.querySelectorAll("tbody tr").length ?? 0,
+      button: sum?.querySelector('[data-slot="button"]')?.textContent ?? null,
+    };
+    summaries.push(summary);
+    click(summary.button ?? "");
+    wait(["aiming", "gameOver"]);
   }
+  const sum = open();
   const profile = G.Profile.getProfile();
   return {
-    holes,
-    title: open()?.querySelector("h2")?.textContent ?? null,
+    holes: holes,
+    summaries: summaries,
+    title: sum?.querySelector("h2")?.textContent ?? null,
+    kicker: sum?.querySelectorAll("p")[0]?.textContent ?? null,
+    rows: Array.from(sum?.querySelectorAll("tbody tr") ?? []).map((r) => r.textContent ?? ""),
+    best: sum?.querySelectorAll("p")[2]?.textContent ?? null,
     roundStars: stat("round-stars"),
     roundCoins: stat("round-coins"),
     roundStreak: stat("round-streak"),
@@ -639,82 +995,109 @@ const second = await page.evaluate(() => {
   };
 });
 
-expect(second.holes.length === 18, "第二轮应打完十八洞");
-expect(second.holes[0]?.button === "下一洞", "第 1 洞面板按钮 " + second.holes[0]?.button);
-expect(second.holes[7]?.button === "下一洞", "第 8 洞面板按钮 " + second.holes[7]?.button);
-expect(second.holes[16]?.button === "下一洞", "第 17 洞面板按钮 " + second.holes[16]?.button);
-expect(second.holes[17]?.button === "查看总成绩", "第 18 洞面板按钮 " + second.holes[17]?.button);
-expect(second.holes[0]?.record === true, "第 1 洞不是新纪录，「新纪录」应隐藏");
-for (let i = 1; i < 18; i++) {
-  expect(second.holes[i]?.record === false, "第 " + (i + 1) + " 洞是新纪录，「新纪录」应显示");
+expect(tour.holes.length === 18, "一整轮应打完十八洞，实际 " + tour.holes.length);
+expect(tour.holes[0]?.button === "下一洞", "第 1 洞面板按钮 " + tour.holes[0]?.button);
+expect(tour.holes[2]?.button === "查看地区成绩", "第 3 洞面板按钮 " + tour.holes[2]?.button);
+expect(tour.holes[8]?.button === "查看地区成绩", "第 9 洞面板按钮 " + tour.holes[8]?.button);
+expect(tour.holes[17]?.button === "查看地区成绩", "第 18 洞面板按钮 " + tour.holes[17]?.button);
+expect(
+  tour.holes[0]?.kicker === "晨露湾 · 第 1 洞 · 晨露湾",
+  "第 1 洞抬头 " + tour.holes[0]?.kicker,
+);
+expect(
+  tour.holes[9]?.kicker === "沙漠峡谷 · 第 1 洞 · 赤岩峡谷",
+  "第 10 洞抬头 " + tour.holes[9]?.kicker,
+);
+expect(
+  tour.holes[17]?.kicker === "雪峰 · 第 3 洞 · 白刃岭",
+  "第 18 洞抬头 " + tour.holes[17]?.kicker,
+);
+// 六个地区各一次结算：抬头按地区名生成，三行 + 合计
+const tourRegions = ["晨露湾", "松风拐角", "镜湖长廊", "沙漠峡谷", "樱花庭院", "雪峰"];
+expect(tour.summaries.length === 6, "应有六次地区结算，实际 " + tour.summaries.length);
+for (let r = 0; r < tour.summaries.length; r++) {
+  const name = tourRegions[r];
+  expect(
+    tour.summaries[r]?.kicker === "「" + name + "」三洞巡回 · 完赛",
+    name + "结算抬头 " + tour.summaries[r]?.kicker,
+  );
+  expect(
+    tour.summaries[r]?.rows === 4,
+    name + "结算应是三行 + 合计，实际 " + tour.summaries[r]?.rows,
+  );
+  expect(
+    tour.summaries[r]?.button === (r === 5 ? "查看总成绩" : "下一地区"),
+    name + "结算主按钮 " + tour.summaries[r]?.button,
+  );
+}
+// 新纪录：档案里还没有成绩的洞才算新纪录
+const tourRegionIds = [
+  "morning-bay",
+  "pine-bend",
+  "mirror-lake",
+  "desert-canyon",
+  "sakura-court",
+  "snow-peak",
+];
+for (let i = 0; i < 18; i++) {
+  const key = tourRegionIds[Math.floor(i / 3)] + ":" + (i % 3);
+  const isNew = !beforeTour.holes.includes(key);
+  expect(tour.holes[i]?.record === !isNew, "第 " + (i + 1) + " 洞的新纪录标记不对（" + key + "）");
 }
 // 连击金币：每洞一杆进洞，连击逐洞 +1，第 5 级封顶
-const wantStreak = [
-  "10",
-  "15",
-  "20",
-  "25",
-  "25",
-  "25",
-  "25",
-  "25",
-  "25",
-  "25",
-  "25",
-  "25",
-  "25",
-  "25",
-  "25",
-  "25",
-  "25",
-  "25",
-];
-// 本洞合计 = 基础 10 + 三星 24 + 一杆进洞 100 + 连击金币
-const wantTotal = [
-  "144",
-  "149",
-  "154",
-  "159",
-  "159",
-  "159",
-  "159",
-  "159",
-  "159",
-  "159",
-  "159",
-  "159",
-  "159",
-  "159",
-  "159",
-  "159",
-  "159",
-  "159",
-];
+const wantStreak: string[] = [];
+const wantTotal: string[] = [];
+for (let i = 0; i < 18; i++) {
+  const next = beforeTour.streak + 1 + i;
+  const coins = Math.min(next, 5) * 5;
+  wantStreak.push(String(coins));
+  // 本洞合计 = 基础 10 + 三星 24 + 一杆进洞 100 + 连击金币
+  wantTotal.push(String(10 + 24 + 100 + coins));
+}
+let wantRoundCoins = 0;
 for (let i = 0; i < 18; i++) {
   const no = "第 " + (i + 1) + " 洞";
   expect(
-    second.holes[i]?.streak === wantStreak[i],
-    no + "连击金币应为 " + wantStreak[i] + "，实际 " + second.holes[i]?.streak,
+    tour.holes[i]?.streak === wantStreak[i],
+    no + "连击金币应为 " + wantStreak[i] + "，实际 " + tour.holes[i]?.streak,
   );
   expect(
-    second.holes[i]?.total === wantTotal[i],
-    no + "合计应为 " + wantTotal[i] + "，实际 " + second.holes[i]?.total,
+    tour.holes[i]?.total === wantTotal[i],
+    no + "合计应为 " + wantTotal[i] + "，实际 " + tour.holes[i]?.total,
   );
+  wantRoundCoins += Number(wantTotal[i]);
 }
-expect(second.title === "总杆数 18", "总结算标题 " + second.title);
-expect(second.roundStars === "54", "本轮星数应为 54，实际 " + second.roundStars);
-expect(second.roundCoins === "2832", "本轮金币应为 2832，实际 " + second.roundCoins);
-expect(second.roundStreak === "19", "总结算连击应为 19（跨轮累计），实际 " + second.roundStreak);
-expect(second.rounds === 1, "完成一轮后档案轮数应为 1，实际 " + second.rounds);
-expect(second.streak === 19, "档案连击应为 19，实际 " + second.streak);
-expect(second.coins === 2971, "两轮后金币应为 2971，实际 " + second.coins);
-expect(second.hud === "2971", "HUD 金币应为 2971，实际 " + second.hud);
+expect(tour.title === "总杆数 18", "总成绩标题 " + tour.title);
+expect(tour.kicker === "十八洞巡回赛 · 完赛", "总成绩抬头 " + tour.kicker);
+expect(tour.rows.length === 19, "总成绩表格应为 18 洞 + 合计，实际 " + tour.rows.length);
+expect((tour.rows[18] ?? "").includes("合计"), "总成绩最后一行应是合计 " + tour.rows[18]);
+expect(tour.best === "旧版巡回最佳 72 杆", "总成绩里的旧版最佳文案 " + tour.best);
+expect(tour.roundStars === "54", "本轮星数应为 54，实际 " + tour.roundStars);
+expect(
+  tour.roundCoins === String(wantRoundCoins),
+  "本轮金币应为 " + wantRoundCoins + "，实际 " + tour.roundCoins,
+);
+expect(
+  tour.roundStreak === String(beforeTour.streak + 18),
+  "总成绩连击应为 " + (beforeTour.streak + 18) + "，实际 " + tour.roundStreak,
+);
+expect(tour.rounds === 1, "完成一轮后档案轮数应为 1，实际 " + tour.rounds);
+expect(
+  tour.streak === beforeTour.streak + 18,
+  "档案连击应为 " + (beforeTour.streak + 18) + "，实际 " + tour.streak,
+);
+expect(
+  tour.coins === beforeTour.coins + wantRoundCoins,
+  "一轮后金币应增加 " + wantRoundCoins + "，实际 " + (tour.coins - beforeTour.coins),
+);
+expect(tour.hud === String(tour.coins), "HUD 金币应与档案一致 " + tour.hud);
 
 /* ---------- 小动物：球经过身边就惊扰，金币 +3、档案 +1、HUD 同步 ---------- */
 const animals = await page.evaluate(() => {
   const G = window.SunnyGolf;
   const d = G.Game._debug;
   d.freeze(true);
+  G.GameState.force("aiming");
   d.loadHole(0);
   d.beginTurn();
   const counts = d.animals.counts();
@@ -752,6 +1135,7 @@ const physics = await page.evaluate(() => {
   const G = window.SunnyGolf;
   const d = G.Game._debug;
   const shot = (startle: boolean) => {
+    G.GameState.force("aiming");
     d.loadHole(0);
     d.beginTurn();
     d.aimStart(320, 500);

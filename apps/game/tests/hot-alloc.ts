@@ -346,6 +346,11 @@ await sampleWindow("menu", () => {
 
 await page.evaluate(() => window.SunnyGolf.Game._debug.freeze(false));
 await page.getByRole("button", { name: "开始挥杆" }).click();
+// 新版：开始挥杆后先进地区选择屏，选第一个地区（晨露湾）再开打；旧版没有这一步。
+const regionCard = page.locator('[data-slot="region-card"][data-region="morning-bay"]');
+if (await regionCard.count()) {
+  await regionCard.first().click();
+}
 await page.waitForFunction(() => window.SunnyGolf.Game.getSnapshot().state === "aiming", null, {
   timeout: 15000,
 });
