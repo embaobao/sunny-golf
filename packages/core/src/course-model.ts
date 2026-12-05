@@ -135,7 +135,14 @@ export function createModel(def: HoleDef, index: number, overrides?: CourseOverr
       const b = bunkers[i];
       if (Math.hypot(x - b.x, z - b.z) <= b.r) return "sand";
     }
-    if (waters.length && heightAt(x, z) < waterLevel) return "water";
+    if (waters.length && heightAt(x, z) < waterLevel) {
+      if (!def.waterStrict) return "water";
+      // 严格水面：只认关卡声明的水池，低洼的球道与长草不再被当成水
+      for (let i = 0; i < waters.length; i++) {
+        const w = waters[i];
+        if (Math.hypot(x - w.x, z - w.z) <= w.r) return "water";
+      }
+    }
     if (d <= def.fairwayWidth) return "fairway";
     return "rough";
   }

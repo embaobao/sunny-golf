@@ -87,6 +87,7 @@
       "name": "潮汐沙丘",
       "par": 4,
       "seed": 404,
+      "waterStrict": true,
       "tee": {
         "x": 0,
         "z": 0
@@ -178,6 +179,7 @@
       "name": "灯塔岬",
       "par": 5,
       "seed": 505,
+      "waterStrict": true,
       "tee": {
         "x": 0,
         "z": 0

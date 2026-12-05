@@ -6,6 +6,7 @@
       "name": "镜湖长廊",
       "par": 5,
       "seed": 303,
+      "waterStrict": true,
       "tee": {
         "x": 0,
         "z": 0
@@ -122,6 +123,7 @@
       "name": "湖心岛",
       "par": 3,
       "seed": 808,
+      "waterStrict": true,
       "tee": {
         "x": 0,
         "z": 0
@@ -231,6 +233,7 @@
       "name": "长廊",
       "par": 5,
       "seed": 909,
+      "waterStrict": true,
       "tee": {
         "x": 0,
         "z": 0

@@ -41,6 +41,7 @@
 | `bunkers` / `waters` | 沙坑与水池的圆心与半径 |
 | `trees` | 场内树的位置、大小与类型（`pine` 或 `round`） |
 | `wind` | 可选：本洞的风 `{ dirDeg, speed }`；`dirDeg` 是风吹向的方向（0 = `-z`，90 = `+x`），`speed` 是风速（0–9 m/s）；不写就是无风 |
+| `waterStrict` | 可选：`true` 时只有 `waters` 声明的水池范围内、低于水位的地形才算水；缺省 `false` 是 1.0 行为（任何低于水位的地形都算水）。第 1 洞保持缺省，新洞一律写 `true` |
 
 ## 坐标约定
 

@@ -6,6 +6,7 @@
       "name": "松风拐角",
       "par": 4,
       "seed": 202,
+      "waterStrict": true,
       "tee": {
         "x": 0,
         "z": 0
@@ -113,6 +114,7 @@
       "name": "密林小径",
       "par": 4,
       "seed": 606,
+      "waterStrict": true,
       "tee": {
         "x": 0,
         "z": 0
@@ -240,6 +242,7 @@
       "name": "风口",
       "par": 3,
       "seed": 707,
+      "waterStrict": true,
       "tee": {
         "x": 0,
         "z": 0

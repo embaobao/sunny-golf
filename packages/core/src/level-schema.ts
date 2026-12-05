@@ -46,6 +46,11 @@ export const HoleDefSchema = z.object({
   trees: z.array(TreeDefSchema),
   /** 风；缺省即无风 */
   wind: WindDefSchema.optional(),
+  /**
+   * 严格水面：只有关卡声明的水池范围内、低于水位的地形才算水。
+   * 缺省 false（1.0 行为：任何低于水位的地形都算水）；第 1 洞保持缺省以守住菜单基线与 parity。
+   */
+  waterStrict: z.boolean().optional(),
 });
 
 export const LevelPackSchema = z.object({

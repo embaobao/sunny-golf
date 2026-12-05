@@ -26,6 +26,20 @@ test("每个球场包都有三洞，且洞名不重复", () => {
   expect(new Set(HOLES.map((h) => h.name)).size).toBe(HOLES.length);
 });
 
+test("第 2–9 洞开启严格水面，第 1 洞保持 1.0 行为", () => {
+  expect(HOLES.map((h) => h.waterStrict ?? false)).toEqual([
+    false,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+  ]);
+});
+
 test("第 1 洞关键数值与 1.0 版本一致", () => {
   const h = HOLES[0];
   expect(h.tee.x).toBe(0);
