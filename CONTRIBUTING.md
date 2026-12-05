@@ -51,4 +51,4 @@ bun run ci      # 完整流水线
 - 界面高频数值的文本走 `apps/game/src/ui/text.ts` 的文本表，不要每次拼字符串。
 - 重复物体用 `InstancedMesh`，实例矩阵的临时对象在初始化时预分配。
 - 渲染改动后跑 `bun run test:render`：与 1.0 黄金画面的差异必须在容差内。1.0 的黄金基线只能由 `apps/game/tests/render-golden.ts` 从 `legacy/golf.html` 重新生成，不要用 `render-baseline.ts --update` 覆盖。
-- 产物大小上限 820,000 字节（`apps/game/dist/index.html`；M2b 手感与动态反馈之后从 740,000 上调到 780,000，M3 玩法机制（风、奖励与存档、小动物、能量槽与道具、成就）再上调到 820,000，见 ADR 0004 与 M3 计划），超过先查是不是引入了不该进浏览器包的依赖。
+- 产物大小上限 900,000 字节（`apps/game/dist/index.html`；M2b 手感与动态反馈之后从 740,000 上调到 780,000，M3 玩法机制（风、奖励与存档、小动物、能量槽与道具、成就）再上调到 820,000，P1 场景开发（主题系统、程序化建模库、三个新地区九洞、画质档位与环境粒子）开工时再上调到 900,000，见 ADR 0004、M3 计划与 `docs/superpowers/plans/2026-12-06-p1-scenes.md` 第 7 节），超过先查是不是引入了不该进浏览器包的依赖。
