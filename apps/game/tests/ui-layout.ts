@@ -308,6 +308,15 @@ function audit(page: Page, viewport: string, state: string): Promise<string[]> {
         });
         // 第一张卡要看得见（卡片区从顶部开始）
         if (cards.length) inViewport(cards[0], "第一张地区卡");
+        // 矮横屏（手机横持）两列排布：六个地区都要完整显示在卡片区域里，不用滚
+        if (vw > vh && vh <= 480 && listRect) {
+          cards.forEach((el, i) => {
+            const r = rectOf(el);
+            if (r.top < listRect.top - 1 || r.bottom > listRect.bottom + 1) {
+              found.push(`${tag}: 矮横屏下地区卡 ${i} 没有完整显示在卡片区域里`);
+            }
+          });
+        }
         for (let i = 0; i < cards.length; i++) {
           for (let j = i + 1; j < cards.length; j++) {
             noOverlap(rectOf(cards[i]), rectOf(cards[j]), `地区卡 ${i} 与 ${j}`);

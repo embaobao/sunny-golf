@@ -48,7 +48,7 @@ import { Items } from "./items";
 import { Perf } from "./perf";
 import { getProfile, loadProfile, saveProfile } from "./profile";
 import { Quality } from "./quality";
-import { nextRegion, REGIONS, type RegionDef, regionAt, regionById } from "./regions";
+import { nextRegion, REGION_COUNT, REGIONS, type RegionDef, regionAt, regionById } from "./regions";
 import { SceneManager } from "./scene";
 import { applySettings, type GameSettings, loadSettings, saveSettings } from "./settings";
 import { SpeedLines } from "./speed-lines";
@@ -185,7 +185,9 @@ export const Game = (() => {
   let strokes = 0; // 本洞已用杆数（含罚杆）
   let scores: (ScoreRecord | undefined)[] = []; // 已完成球洞
   const regionsCompleted = new Set<string>(); // 本轮打完的地区 id
-  let extraCoins = 0; // 本轮额外的金币（惊扰小动物），不计入洞成绩
+  let roundCounted = false; // 本轮是否已记过轮数（六个地区打完时记一次）
+  // 本轮各地区额外的金币（惊扰小动物），下标是地区序号；不计入洞成绩
+  const extraByRegion: number[] = new Array(REGION_COUNT).fill(0);
   let clubId = "driver";
   let time = 0;
   let accumulator = 0; // 物理时间累加器
@@ -267,7 +269,8 @@ export const Game = (() => {
 
   /** 本轮获得的金币合计（洞成绩 + 惊扰小动物的额外奖励） */
   function roundCoins(): number {
-    let sum = extraCoins;
+    let sum = 0;
+    for (let i = 0; i < extraByRegion.length; i++) sum += extraByRegion[i];
     for (let i = 0; i < scores.length; i++) {
       const s = scores[i];
       if (s) sum += s.coins;
@@ -1378,8 +1381,9 @@ export const Game = (() => {
   function startGame(): void {
     AudioManager.unlock();
     scores = [];
-    extraCoins = 0;
+    extraByRegion.fill(0);
     regionsCompleted.clear();
+    roundCounted = false;
     openRegionSelect();
   }
 
@@ -1402,7 +1406,8 @@ export const Game = (() => {
     // 重打当前地区：本地区三洞的成绩清掉，从第一洞重来
     for (let i = 0; i < region.holeCount; i++) scores[region.startHole + i] = undefined;
     regionsCompleted.delete(region.id);
-    extraCoins = 0;
+    // 只清本地区的小动物金币：别的地区本轮已经拿到的不能跟着丢
+    extraByRegion[region.index] = 0;
     Items.clear();
     loadHole(region.startHole); // loadHole 内部会清空定时器
     beginTurn();
@@ -1413,8 +1418,9 @@ export const Game = (() => {
   function restartTour(): void {
     if (!GameState.is(S.GAME_OVER)) return;
     scores = [];
-    extraCoins = 0;
+    extraByRegion.fill(0);
     regionsCompleted.clear();
+    roundCounted = false;
     UIManager.setScreen("summary", false);
     UIManager.setScreen("regionSummary", false);
     startRegion(REGIONS[0]);
@@ -1897,7 +1903,7 @@ export const Game = (() => {
     profile.coins += REWARD.animal;
     profile.stats.animals += 1;
     saveProfile();
-    extraCoins += REWARD.animal;
+    extraByRegion[regionAt(holeIndex).index] += REWARD.animal;
     UIManager.setCoins(profile.coins);
     UIManager.toast(ANIMAL_LABEL[kind] + "受惊！", "+" + REWARD.animal + " 金币", "good", 1500);
     // 鸭子扑水：溅起一小片水花
@@ -2128,14 +2134,21 @@ export const Game = (() => {
         tag: scoreTag(s.strokes, s.par, s.holed),
       });
     }
+    // 本地区的小动物金币也算进「本区金币」：六个地区加起来就是总成绩里的本轮金币
+    coins += extraByRegion[region.index];
     // 地区最好成绩入档：只有更低才覆盖（core 的纯规则）
     const profile = getProfile();
     const outcome = applyRegionResult(profile, region.id, total);
-    saveProfile();
     regionsCompleted.add(region.id);
-    const bestText = outcome.newRecord ? "刷新本地区最佳！" : "本地区最佳：" + outcome.best + " 杆";
-    // 六个地区都打完：主按钮变成「查看总成绩」
+    // 六个地区都打完：一轮巡回完成，档案里的轮数加一（每轮只记一次，
+    // 之后重打某个地区再看总成绩不会再记）；主按钮变成「查看总成绩」
     const allDone = regionsCompleted.size >= REGIONS.length;
+    if (allDone && !roundCounted) {
+      roundCounted = true;
+      profile.stats.rounds += 1;
+    }
+    saveProfile();
+    const bestText = outcome.newRecord ? "刷新本地区最佳！" : "本地区最佳：" + outcome.best + " 杆";
     UIManager.showRegionSummary({
       regionName: region.name,
       holeCount: region.holeCount,
@@ -2186,10 +2199,8 @@ export const Game = (() => {
         tag: scoreTag(s.strokes, s.par, s.holed),
       });
     }
-    // 完成一轮：档案里的轮数加一
+    // 轮数在第六个地区打完时已经记过：这里只是把总成绩显示出来
     const profile = getProfile();
-    profile.stats.rounds += 1;
-    saveProfile();
     UIManager.showSummary({
       rows: rows,
       total: total,

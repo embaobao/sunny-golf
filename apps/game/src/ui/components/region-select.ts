@@ -83,7 +83,10 @@ function createCard(store: UIStore): Card {
 export function createRegionSelectScreen(store: UIStore): HTMLElement {
   const cards = new Map<string, Card>();
   const list = h("div", {
-    class: "flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain touch-pan-y",
+    // 矮横屏（手机横持）改成两列：六个地区一屏看全，不用滚
+    class:
+      "flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain touch-pan-y " +
+      "short-landscape:grid short-landscape:grid-cols-2",
     dataset: { slot: "region-cards" },
   });
   // 旧版的全局最好成绩：只读，不再写入
@@ -111,7 +114,7 @@ export function createRegionSelectScreen(store: UIStore): HTMLElement {
   screen.el.appendChild(
     h(
       "div",
-      { class: "flex h-full w-full max-w-[520px] flex-col" },
+      { class: "flex h-full w-full max-w-[520px] flex-col short-landscape:max-w-[760px]" },
       h(
         "p",
         {

@@ -1,5 +1,7 @@
 import type { ThemeId } from "@sunny-golf/core";
 import { HOLES, LEVEL_PACKS } from "@sunny-golf/levels";
+import { getTheme } from "./course/themes";
+import type { ThemePalette } from "./course/themes/types";
 
 /* =========================================================
  * 地区：一个球场包就是巡回里的一个地区
@@ -25,13 +27,21 @@ export interface RegionDef {
   startHole: number;
 }
 
-/** 主题色：与球场主题同一套配色 */
-const THEME_COLORS: Record<ThemeId, string> = {
-  meadow: "#63c44b",
-  desert: "#d6b06a",
-  sakura: "#ff5f8f",
-  snow: "#c2d9f2",
+/**
+ * 地区卡的色块取主题调色板里的哪一项：一眼看出地区的气氛。
+ * 色值本身只在主题调色板里写一份，这里只挑哪一项——主题改了配色，地区卡跟着变。
+ */
+const ACCENT_KEY: Record<ThemeId, keyof ThemePalette> = {
+  meadow: "fairway",
+  desert: "fairway",
+  sakura: "flag",
+  snow: "fairway",
 };
+
+/** 十六进制颜色数 → CSS 颜色字符串 */
+function cssHex(color: number): string {
+  return "#" + color.toString(16).padStart(6, "0");
+}
 
 /** 按关卡包展开地区清单：顺序、洞数与起始下标都从关卡数据来 */
 function buildRegions(): RegionDef[] {
@@ -40,11 +50,12 @@ function buildRegions(): RegionDef[] {
   for (let i = 0; i < LEVEL_PACKS.length; i++) {
     const pack = LEVEL_PACKS[i];
     const theme = (pack.theme ?? "meadow") as ThemeId;
+    const accentKey = ACCENT_KEY[theme] ?? "fairway";
     out.push({
       id: pack.id,
       name: pack.name,
       theme: theme,
-      color: THEME_COLORS[theme] ?? THEME_COLORS.meadow,
+      color: cssHex(getTheme(theme).palette[accentKey]),
       holeCount: pack.holes.length,
       index: i,
       startHole: start,
