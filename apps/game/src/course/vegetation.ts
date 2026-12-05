@@ -392,11 +392,20 @@ export function buildVegetation(
     const scratch: PathPoint = { x: 0, z: 0, dx: 0, dz: -1 };
     let n = 0;
     let guard = 0;
-    while (n < theme.deadTrees && guard < theme.deadTrees * 20) {
+    while (n < theme.deadTrees && guard < theme.deadTrees * 40) {
       guard++;
       pickRoughSpot(course, rng, spot, scratch);
-      const surf = course.surfaceAt(spot.x, spot.z);
-      if (surf !== "rough" && surf !== "ob") continue;
+      // 枯树是纯装饰（没有碰撞）：只放在出界区，球进不去，不会出现球穿过树干；
+      // 也不与场上的树重叠
+      if (course.surfaceAt(spot.x, spot.z) !== "ob") continue;
+      let crowded = false;
+      for (let i = 0; i < trees.length; i++) {
+        if (Math.hypot(trees[i].x - spot.x, trees[i].z - spot.z) < 3) {
+          crowded = true;
+          break;
+        }
+      }
+      if (crowded) continue;
       dummy.position.set(spot.x, course.heightAt(spot.x, spot.z) - 0.12, spot.z);
       dummy.rotation.set(0, rng() * TURN, 0);
       dummy.scale.setScalar(0.8 + rng() * 0.5);

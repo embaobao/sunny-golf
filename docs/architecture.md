@@ -9,8 +9,8 @@
 | GameState | `apps/game/src/state.ts` | 有限状态机 |
 | CourseBuilder | `packages/core/src/course-model.ts`、`apps/game/src/course/meshes.ts` | `course-model.ts` 纯数据模型（高度、地面类型、坡度、树）；`meshes.ts` 网格与材质，按主题取调色板与光照 |
 | 主题 | `apps/game/src/course/themes/**` | 一套主题 = 配色、光照、雾、水体、树与点缀物的参数表。`getTheme(id)` 按主题取值；`meadow` 的每个值都引用 `Config` 里的同名常量（与 1.0 逐位一致），其余主题各自一份。主题只放数据，不放逻辑 |
-| 植被 | `apps/game/src/course/vegetation.ts` | 程序化建模库：按主题给树建模，全部用 `InstancedMesh`。松树与圆冠树沿用 1.0 的几何参数与 HSL 偏移；另有仙人掌、岩石、樱花与枫树、覆雪松树、枯树 |
-| 点缀物 | `apps/game/src/course/decor.ts`、`apps/game/src/course/placement.ts` | 草丛、花与灌木：位置由 `createRng(def.seed ^ 常量)` 派生，只落在长草与出界区；菜单状态隐藏。`placement.ts` 是「沿球道取点」的纯计算，植被与点缀物共用 |
+| 植被 | `apps/game/src/course/vegetation.ts` | 程序化建模库：按主题给树建模，全部用 `InstancedMesh`。松树与圆冠树沿用 1.0 的几何参数与 HSL 偏移；另有仙人掌、岩石、樱花与枫树、覆雪松树、枯树（枯树是纯装饰、没有碰撞，只放在出界区） |
+| 点缀物 | `apps/game/src/course/decor.ts`、`apps/game/src/course/placement.ts` | 草丛、花与灌木：位置由 `createRng(def.seed ^ 常量)` 派生；草丛与花落在长草与出界区，灌木没有碰撞、只放在出界区；菜单状态隐藏。`placement.ts` 是「沿球道取点」的纯计算，植被与点缀物共用 |
 | SceneManager | `apps/game/src/scene.ts` | 渲染器、场景、光照、天空、云、远山 |
 | BallPhysics | `packages/core/src/physics.ts` | 固定步长积分、弹跳、滚动、落水、出界、进洞、预览模拟 |
 | Effects | `apps/game/src/effects.ts` | 粒子与扩散光环 |

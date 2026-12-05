@@ -8,8 +8,9 @@ import type { Theme } from "./themes";
  * 点缀物：草丛、花与灌木
  *   · 位置由 createRng(def.seed ^ 常量) 派生：同一座球场每次生成都一样，
  *     换个种子就是另一片点缀；
- *   · 只落在长草与出界区：球道、果岭、沙坑与水面上一律不放，
+ *   · 草丛与花落在长草与出界区：球道、果岭、沙坑与水面上一律不放，
  *     不影响击球，截图里也不该看到点缀物压在球道上；
+ *   · 灌木有体积、又没有碰撞，只放在出界区：球进不去，不会出现球穿过灌木；
  *   · 全部用 InstancedMesh，每类只占 1–2 次绘制调用；
  *   · 菜单状态隐藏（setPlaying），菜单画面必须与 1.0 逐像素一致。
  * ========================================================= */
@@ -120,17 +121,20 @@ function scatter(
   scaleMax: number,
   base: THREE.Color | null,
   hueJitter: number,
+  /** 有体积又没有碰撞的（灌木）：只放在出界区 */
+  solid: boolean,
 ): void {
   const spot: Spot = { x: 0, z: 0 };
   const scratch: PathPoint = { x: 0, z: 0, dx: 0, dz: -1 };
+  const limit = solid ? count * 40 : count * 14;
   let n = 0;
   let guard = 0;
-  while (n < count && guard < count * 14) {
+  while (n < count && guard < limit) {
     guard++;
     pickRoughSpot(course, rng, spot, scratch);
     const surf = course.surfaceAt(spot.x, spot.z);
-    // 只有长草与出界区可以放：球道、果岭、沙坑与水面上都不放
-    if (surf !== "rough" && surf !== "ob") continue;
+    // 球道、果岭、沙坑与水面上都不放；灌木只放在出界区（球进不去，不会穿过它）
+    if (solid ? surf !== "ob" : surf !== "rough" && surf !== "ob") continue;
     dummy.position.set(spot.x, course.heightAt(spot.x, spot.z) - 0.04, spot.z);
     dummy.rotation.set(0, rng() * Math.PI * 2, 0);
     dummy.scale.setScalar(scaleMin + rng() * (scaleMax - scaleMin));
@@ -167,7 +171,7 @@ export function buildDecor(
   const grassMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
   const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, GRASS_COUNT);
   grassMesh.frustumCulled = false;
-  scatter(course, rng, grassMesh, GRASS_COUNT, 0.7, 1.5, new THREE.Color(D.grass), 0.05);
+  scatter(course, rng, grassMesh, GRASS_COUNT, 0.7, 1.5, new THREE.Color(D.grass), 0.05, false);
   container.add(grassMesh);
 
   /* ---------- 花：茎与花心分开，花心才有颜色变化 ---------- */
@@ -175,13 +179,13 @@ export function buildDecor(
   const stemMat = new THREE.MeshLambertMaterial({ color: 0x4f8f3a, flatShading: true });
   const stemMesh = new THREE.InstancedMesh(stemGeo, stemMat, FLOWER_COUNT);
   stemMesh.frustumCulled = false;
-  scatter(course, rng, stemMesh, FLOWER_COUNT, 0.8, 1.4, null, 0);
+  scatter(course, rng, stemMesh, FLOWER_COUNT, 0.8, 1.4, null, 0, false);
 
   const headGeo = buildFlowerHead();
   const headMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
   const headMesh = new THREE.InstancedMesh(headGeo, headMat, FLOWER_COUNT);
   headMesh.frustumCulled = false;
-  scatter(course, rng, headMesh, FLOWER_COUNT, 0.8, 1.4, new THREE.Color(D.flower), 0.08);
+  scatter(course, rng, headMesh, FLOWER_COUNT, 0.8, 1.4, new THREE.Color(D.flower), 0.08, false);
   container.add(stemMesh, headMesh);
 
   /* ---------- 灌木 ---------- */
@@ -189,7 +193,7 @@ export function buildDecor(
   const bushMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
   const bushMesh = new THREE.InstancedMesh(bushGeo, bushMat, BUSH_COUNT);
   bushMesh.frustumCulled = false;
-  scatter(course, rng, bushMesh, BUSH_COUNT, 0.8, 1.6, new THREE.Color(D.bush), 0.05);
+  scatter(course, rng, bushMesh, BUSH_COUNT, 0.8, 1.6, new THREE.Color(D.bush), 0.05, true);
   container.add(bushMesh);
 
   parent.add(container);

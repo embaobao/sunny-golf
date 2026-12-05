@@ -25,7 +25,7 @@ import {
   wrapAngle,
   yawTo,
 } from "@sunny-golf/core";
-import { HOLES, LEVEL_PACKS } from "@sunny-golf/levels";
+import { HOLES } from "@sunny-golf/levels";
 import * as THREE from "three";
 import { AimGuide } from "./aim";
 import { AudioManager } from "./audio";
@@ -75,10 +75,11 @@ interface HoleMeta {
   holeIndex: number;
 }
 
-/** 每个球洞的球场 id 与洞序号，按巡回赛顺序展开 */
-const HOLE_META: readonly HoleMeta[] = LEVEL_PACKS.flatMap((pack) =>
-  pack.holes.map((_hole, index) => ({ courseId: pack.id, holeIndex: index })),
-);
+/** 每个球洞的球场 id 与洞序号：取自展开结果里的元数据，与关卡校验看到的是同一份 */
+const HOLE_META: readonly HoleMeta[] = HOLES.map((hole) => ({
+  courseId: hole.packId,
+  holeIndex: hole.packIndex,
+}));
 
 /** 蓄力手势的状态 */
 interface AimState {

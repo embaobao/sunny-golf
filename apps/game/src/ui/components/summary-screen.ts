@@ -36,7 +36,7 @@ const totalCell =
 // 表格区域的高度上限：按视口高度算，桌面小窗口（1280×720）也放不下十三行，
 // 超出的部分在这里滚动，面板本身不被撑开。矮横屏另有一道更紧的上限。
 const tableWrap =
-  "max-h-[min(460px,calc(100vh_-_340px))] overflow-y-auto overscroll-contain " +
+  "max-h-[min(460px,calc(100dvh_-_340px))] overflow-y-auto overscroll-contain " +
   "short-landscape:max-h-[132px]";
 
 function toneOf(diff: number): "under" | "over" | "neutral" {
