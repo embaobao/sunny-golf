@@ -7,6 +7,7 @@
 | Config | `apps/game/src/config.ts` | 客户端可调参数：输入、相机、渲染、配色 |
 | Utils | `packages/core/src/utils.ts` | 数学工具、带种子的随机数，客户端直接具名导入 |
 | GameState | `apps/game/src/state.ts` | 有限状态机 |
+| 地区 | `apps/game/src/regions.ts` | 地区 = 球场包：从 `LEVEL_PACKS` 展开出六个地区（id、名字、洞数、主题色、巡回起始下标），地区选择屏与地区成绩都从这份清单来 |
 | CourseBuilder | `packages/core/src/course-model.ts`、`apps/game/src/course/meshes.ts` | `course-model.ts` 纯数据模型（高度、地面类型、坡度、树）；`meshes.ts` 网格与材质，按主题取调色板与光照 |
 | 主题 | `apps/game/src/course/themes/**` | 一套主题 = 配色、光照、雾、水体、树与点缀物的参数表。`getTheme(id)` 按主题取值；`meadow` 的每个值都引用 `Config` 里的同名常量（与 1.0 逐位一致），其余主题各自一份。主题只放数据，不放逻辑 |
 | 植被 | `apps/game/src/course/vegetation.ts` | 程序化建模库：按主题给树建模，全部用 `InstancedMesh`。松树与圆冠树沿用 1.0 的几何参数与 HSL 偏移；另有仙人掌、岩石、樱花与枫树、覆雪松树、枯树（枯树是纯装饰、没有碰撞，只放在出界区） |
@@ -30,7 +31,7 @@
 | CameraController | `apps/game/src/camera.ts` | 跟随、俯视、菜单环绕、进洞环绕 |
 | InputController | `apps/game/src/input.ts` | 触摸、鼠标、键盘，多点触控保护 |
 | UIManager | `apps/game/src/ui/**` | HUD、提示、面板、力度条；对外接口与 1.0 一致 |
-| 界面组件 | `apps/game/src/ui/components/**` | HUD 与五个面板的原生组件，运行时创建 DOM |
+| 界面组件 | `apps/game/src/ui/components/**` | HUD 与七个面板的原生组件（开始 / 暂停 / 玩法说明 / 单洞结算 / 总结算 / 地区选择 / 地区总结算），运行时创建 DOM |
 | 组件库 | `packages/ui/src/**` | 工厂函数组件、设计令牌与状态容器，不依赖 core 与 levels |
 | AudioManager | `apps/game/src/audio.ts` | Web Audio 合成音效 |
 | Game | `apps/game/src/game.ts` | 主循环、流程调度、计分 |
@@ -55,6 +56,7 @@
 - **低频状态**（面板开关、球杆、提示、视角、音量、成绩面板数据）写进 `apps/game/src/ui/store.ts` 的 store（zustand vanilla + 按切片订阅的 `watch`）。组件用 `store.watch(选择器, 回调)` 订阅自己关心的切片，只改自己的 DOM 节点，没有虚拟 DOM，也没有重渲染。
 - **高频数值**（距洞距离每帧更新、力度与蓄力橡皮筋每次拖动更新、本洞与总计杆数）走 `apps/game/src/ui/hot.ts` 的 hot 通道。组件注册接收器后直接写节点文本、样式或属性；值没变就不碰 DOM。
 - **启动画面**保持静态 DOM（脚本加载前就要显示），由 `apps/game/src/ui/boot.ts` 直接操作，不进组件。
+- **地区选择屏**是盖在菜单画面上的一层界面：菜单画的还是第 1 洞，相机、风粒子、小动物与点缀物都按菜单状态处理（`regionSelect` 与 `menu` 一样），所以菜单的渲染基线逐像素不变。卡片节点只建一次，数据变了只改文字；卡片区在矮屏上自己滚动，标题与页脚始终看得见。
 
 样式全部来自 Tailwind 工具类与 `packages/ui/src/styles.css` 里的设计令牌：颜色、圆角、阴影、文字阴影、动效与字体都在那里定义，组件里不写零散的十六进制颜色。
 
@@ -76,7 +78,7 @@
 
 ## 状态机
 
-boot → menu → aiming → charging → ballFlying → ballRolling →（penalty）→ holed → holeSummary → nextHole → gameOver。非法迁移被拒绝，例如飞行中不能选杆。
+boot → menu → regionSelect → aiming → charging → ballFlying → ballRolling →（penalty）→ holed → holeSummary → nextHole →（一个地区打完）gameOver → regionSelect | aiming。非法迁移被拒绝，例如飞行中不能选杆；暂停面板的「重新开始」走 aiming → nextHole → aiming（重打当前地区），不用 force 跳状态。
 
 ## 构建
 
