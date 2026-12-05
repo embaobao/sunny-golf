@@ -13,6 +13,7 @@
   --color-glass: rgba(255, 255, 255, 0.28);
   --color-glass-strong: rgba(255, 255, 255, 0.52);
   --color-glass-line: rgba(255, 255, 255, 0.62);
+  --color-panel-solid: #edf7ed; /* 面板上需要不透明底色的内容（吸底的合计行） */
   --color-scrim: rgba(12, 46, 36, 0.3); /* 面板背后的压暗 */
   --color-scrim-soft: rgba(12, 46, 36, 0.22);
   --color-accent: #ff7a3d; /* 活力橙：主操作 */
@@ -44,6 +45,8 @@
   --shadow-cta: 0 5px 0 var(--color-accent-deep), 0 14px 24px rgba(217, 84, 26, 0.32);
   --shadow-cta-down: 0 1px 0 var(--color-accent-deep), 0 6px 12px rgba(217, 84, 26, 0.3);
   --shadow-ink: 0 6px 14px rgba(16, 56, 43, 0.3);
+  /* 吸底行顶部的分隔线：border-collapse 的表格里，吸底单元格的边框不会跟着走，所以用阴影画 */
+  --shadow-sticky-top: 0 -1px 0 rgba(16, 56, 43, 0.18);
 
   /* 文字阴影 */
   --text-shadow-cta: 0 1px 0 rgba(120, 40, 0, 0.35);

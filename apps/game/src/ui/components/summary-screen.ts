@@ -20,13 +20,20 @@ const EMPTY: SummaryData = { rows: [], total: 0, parTotal: 0, diff: 0, bestText:
 // 横屏矮屏（short-landscape）下行高与内边距都写死成与字体无关的值：
 // 行高不写死时，Linux 与 Windows 的中文字体度量不同，远端 CI 上表格会高出十几像素、面板要滚动。
 // 九洞的表格有十行，再加一道高度上限：表格超高时在表格这一块里滚动，面板本身不被撑开。
+// 合计行吸在表格区域底部：表格怎么滚，合计都看得见。
 const cell =
   "border-b border-ink/10 px-1 py-2 tabular-nums " +
   "short-landscape:py-[1px] short-landscape:leading-[1.15]";
 const head =
   "border-b-[1.5px] border-ink/18 px-1 py-1.5 text-left text-[11px] font-extrabold tracking-[.08em] text-ink-soft " +
   "short-landscape:py-[1px] short-landscape:leading-[1.15]";
-const totalCell = "px-1 py-2 tabular-nums short-landscape:py-[1px] short-landscape:leading-[1.15]";
+// 吸底只在矮横屏生效：其他视口表格本来就放得下，而面板自身也能滚动，
+// 合计行一旦吸底，竖屏小手机上会浮到「个人最佳」和按钮上面。
+// 底色必须不透明（面板是半透明玻璃），否则滚到合计行下面的行会透出来。
+const totalCell =
+  "px-1 py-2 tabular-nums short-landscape:py-[1px] short-landscape:leading-[1.15] " +
+  "short-landscape:sticky short-landscape:bottom-0 short-landscape:z-10 " +
+  "short-landscape:bg-panel-solid short-landscape:shadow-sticky-top";
 // 表格区域的高度上限：矮横屏下十行放不下时，超出的部分在这里滚动
 const tableWrap =
   "short-landscape:max-h-[132px] short-landscape:overflow-y-auto " +

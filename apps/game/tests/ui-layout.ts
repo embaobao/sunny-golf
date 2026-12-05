@@ -211,6 +211,32 @@ function audit(page: Page, viewport: string, state: string): Promise<string[]> {
             found.push(`${tag}: 总结算表格超高但表格区域不能滚动（overflow-y=${overflowY}）`);
           }
         }
+        // 合计行必须始终在表格区域里：矮横屏下它吸在底部，滚到哪里都看得见；
+        // 滚到底时它回到自己的位置，不能盖住最后一洞。
+        // 量的是单元格而不是行：吸底的单元格移位后，表格行自己的包围盒还留在原处。
+        const totalRow = table?.querySelector("tbody tr:last-child") ?? null;
+        const prevRow = totalRow?.previousElementSibling ?? null;
+        const totalCells = Array.from(totalRow?.querySelectorAll("td") ?? []);
+        if (wrap && totalCells.length) {
+          const inside = (): boolean => {
+            const wr = rectOf(wrap);
+            return totalCells.every((c) => {
+              const r = rectOf(c);
+              return r.top >= wr.top - 1 && r.bottom <= wr.bottom + 1;
+            });
+          };
+          if (!inside()) found.push(`${tag}: 合计行不在表格区域内`);
+          if (prevRow && wrap.scrollHeight > wrap.clientHeight + 1) {
+            const before = wrap.scrollTop;
+            wrap.scrollTop = wrap.scrollHeight;
+            if (!inside()) found.push(`${tag}: 滚到底后合计行不在表格区域内`);
+            const lastCell = prevRow.querySelector("td:last-child");
+            if (lastCell && rectOf(lastCell).bottom > rectOf(totalCells[0]).top + 1) {
+              found.push(`${tag}: 滚到底后合计行盖住了最后一洞`);
+            }
+            wrap.scrollTop = before;
+          }
+        }
       }
 
       if (state === "pause") {
