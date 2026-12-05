@@ -236,7 +236,7 @@ export const Config = {
     maxPixelRatio: 2, // 限制高分屏像素比，保证手机帧率
     fogNear: 190,
     fogFar: 1250,
-    sunDirection: [0.55, 0.78, 0.3], // 指向太阳的方向
+    sunDirection: [0.55, 0.78, 0.3] as const, // 指向太阳的方向
   },
 
   /* ---------- 配色 ---------- */

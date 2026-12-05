@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { CameraController } from "./camera";
 import { Config } from "./config";
 import { CourseBuilder, type GameCourse } from "./course/index";
+import { getTheme, type Theme } from "./course/themes";
 import { Effects } from "./effects";
 import { type PostMode, RenderPipeline } from "./render-pipeline";
 
@@ -46,6 +47,14 @@ export const SceneManager = (() => {
   let ballShadow!: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   let course: GameCourse | null = null;
   let sunDir!: THREE.Vector3;
+  let hemi!: THREE.HemisphereLight;
+  let sun!: THREE.DirectionalLight;
+  let skyCtx!: CanvasRenderingContext2D;
+  let skyTex!: THREE.CanvasTexture;
+  let groundMat!: THREE.MeshLambertMaterial;
+  let cloudMat!: THREE.MeshLambertMaterial;
+  let hillMat!: THREE.MeshLambertMaterial;
+  let fog!: THREE.Fog;
   let center!: THREE.Vector3; // 延迟到 init() 中创建
   let pixelRatioScale = 1;
   let cloudMatrix!: THREE.Matrix4;
@@ -75,7 +84,8 @@ export const SceneManager = (() => {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(Config.COLORS.fog, Config.RENDER.fogNear, Config.RENDER.fogFar);
+    fog = new THREE.Fog(Config.COLORS.fog, Config.RENDER.fogNear, Config.RENDER.fogFar);
+    scene.fog = fog;
 
     camera = new THREE.PerspectiveCamera(
       Config.CAMERA.fovPortrait,
@@ -87,8 +97,8 @@ export const SceneManager = (() => {
     sunDir.fromArray(Config.RENDER.sunDirection).normalize();
 
     // 半球光提供柔和的环境光（天空偏蓝、地面反光偏绿），平行光充当太阳
-    const hemi = new THREE.HemisphereLight(0xeaf7ff, 0x8fc873, 1.9);
-    const sun = new THREE.DirectionalLight(0xfff2d2, 1.6);
+    hemi = new THREE.HemisphereLight(0xeaf7ff, 0x8fc873, 1.9);
+    sun = new THREE.DirectionalLight(0xfff2d2, 1.6);
     sun.position.copy(sunDir).multiplyScalar(100);
     scene.add(hemi, sun);
 
@@ -99,26 +109,59 @@ export const SceneManager = (() => {
     buildBall();
     pipeline = new RenderPipeline(renderer, scene, camera);
     resize();
+    // 初始主题：菜单渲染的是第 1 洞（meadow）
+    setTheme(getTheme("meadow"));
   }
 
-  /** 渐变天空球：顶点朝上的方向颜色更深，地平线与雾同色 */
+  /**
+   * 切换主题：天空渐变、雾、半球光与太阳光、远山与云朵、外围大地面。
+   * 切洞时调用（setCourse），主题的每个值都来自 course/themes 里的参数表。
+   */
+  function setTheme(theme: Theme): void {
+    const P = theme.palette;
+    // 天空渐变贴图：重画一遍画布，贴图本身复用
+    const top = "#" + new THREE.Color(P.skyTop).getHexString();
+    const horizon = "#" + new THREE.Color(P.skyHorizon).getHexString();
+    const g = skyCtx.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, top);
+    g.addColorStop(0.36, top);
+    g.addColorStop(0.5, horizon);
+    g.addColorStop(1, horizon);
+    skyCtx.fillStyle = g;
+    skyCtx.fillRect(0, 0, 4, 256);
+    skyTex.needsUpdate = true;
+
+    // 雾
+    fog.color.setHex(P.fog);
+    fog.near = theme.light.fogNear;
+    fog.far = theme.light.fogFar;
+
+    // 光照
+    hemi.color.setHex(theme.light.hemiSky);
+    hemi.groundColor.setHex(theme.light.hemiGround);
+    hemi.intensity = theme.light.hemiIntensity;
+    sun.color.setHex(theme.light.sunColor);
+    sun.intensity = theme.light.sunIntensity;
+    sunDir.fromArray(theme.light.sunDirection).normalize();
+    sun.position.copy(sunDir).multiplyScalar(100);
+
+    // 远景与外围大地面
+    hillMat.color.setHex(P.hill);
+    cloudMat.color.setHex(P.cloud);
+    groundMat.color.setHex(P.ob);
+  }
+
+  /** 渐变天空球：顶点朝上的方向颜色更深，地平线与雾同色（颜色由 setTheme 决定） */
   function buildSky(): void {
     const canvas = document.createElement("canvas");
     canvas.width = 4;
     canvas.height = 256;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("无法创建 Canvas 2D 上下文");
-    const top = "#" + new THREE.Color(Config.COLORS.skyTop).getHexString();
-    const horizon = "#" + new THREE.Color(Config.COLORS.skyHorizon).getHexString();
-    const g = ctx.createLinearGradient(0, 0, 0, 256);
-    g.addColorStop(0, top);
-    g.addColorStop(0.36, top);
-    g.addColorStop(0.5, horizon);
-    g.addColorStop(1, horizon);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 4, 256);
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
+    skyCtx = ctx;
+    skyTex = tex;
 
     const geo = new THREE.SphereGeometry(2000, 24, 16);
     const mat = new THREE.MeshBasicMaterial({
@@ -138,6 +181,7 @@ export const SceneManager = (() => {
     const geo = new THREE.CircleGeometry(2600, 48);
     geo.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshLambertMaterial({ color: Config.COLORS.ob });
+    groundMat = mat;
     const ground = new THREE.Mesh(geo, mat);
     ground.position.y = Config.TERRAIN.edgeY;
     scene.add(ground);
@@ -152,6 +196,7 @@ export const SceneManager = (() => {
       emissiveIntensity: 0.45,
       fog: false,
     });
+    cloudMat = mat;
     const rng = createRng(99);
     const puff = new THREE.Object3D();
     for (let i = 0; i < CLOUD_COUNT; i++) {
@@ -188,6 +233,7 @@ export const SceneManager = (() => {
   function buildHills(): void {
     const geo = new THREE.SphereGeometry(1, 14, 8);
     const mat = new THREE.MeshLambertMaterial({ color: Config.COLORS.hill });
+    hillMat = mat;
     const rng = createRng(5);
     for (let i = 0; i < HILL_COUNT; i++) {
       hills.push({
@@ -293,6 +339,8 @@ export const SceneManager = (() => {
     course = next;
     if (!course) return;
     scene.add(course.group);
+    // 主题决定天空、雾、光照与远景：切洞时一起换掉
+    setTheme(course.theme);
     center.set(
       (course.bounds.minX + course.bounds.maxX) / 2,
       0,
@@ -351,6 +399,7 @@ export const SceneManager = (() => {
     update: update,
     render: render,
     setCourse: setCourse,
+    setTheme: setTheme,
     setQuality: setQuality,
     resetMotion: resetMotion,
     countDrawCalls: countDrawCalls,

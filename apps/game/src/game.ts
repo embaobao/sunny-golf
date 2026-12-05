@@ -36,6 +36,7 @@ import { Confetti } from "./confetti";
 import { Config } from "./config";
 import { Animals } from "./course/animals";
 import { ANIMAL_LABEL, type AnimalKind } from "./course/animals-layout";
+import { Decor } from "./course/decor";
 import { CourseBuilder, type GameCourse } from "./course/index";
 import { type BurstOptions, Effects } from "./effects";
 import { hitStopDuration, slowmoTarget, traumaForHit } from "./feel-core";
@@ -765,6 +766,8 @@ export const Game = (() => {
     Wind.setPlaying(GameState.current !== S.MENU);
     // 小动物同理：菜单状态既不显示也不更新
     Animals.setPlaying(GameState.current !== S.MENU);
+    // 点缀物（草丛、花、灌木）同理：菜单画面必须逐像素不变
+    Decor.setPlaying(GameState.current !== S.MENU);
     Wind.update(
       simDt,
       SceneManager.camera,
@@ -2204,6 +2207,10 @@ export const Game = (() => {
         use: (id: ItemId) => useItemById(id),
         buy: (id: ItemId) => buyItemById(id),
         recharge: (id: ItemId) => rechargeItemById(id),
+      },
+      /** 点缀物的调试钩子（仅供自动化测试） */
+      decor: {
+        visible: () => Decor.visible,
       },
       /** 小动物的调试钩子（仅供自动化测试） */
       animals: {

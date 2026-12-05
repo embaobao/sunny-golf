@@ -1,0 +1,80 @@
+import type { Theme } from "./types";
+
+/**
+ * snow（雪峰）：积雪与冰面。
+ * 球道用偏蓝的雪色，白球才看得清；松树顶部覆雪，另有一批枯树。
+ */
+export const snow: Theme = {
+  id: "snow",
+  label: "雪峰",
+  palette: {
+    fairway: 0xcfe0f2,
+    fairwayStripe: 0xc3d7ee,
+    green: 0xd8ecfb,
+    greenStripe: 0xcbe4f7,
+    rough: 0xb9cfe4,
+    semiRough: 0xc6d9ec,
+    ob: 0xa4bad2,
+    sand: 0xe6eef8,
+    waterDeep: 0x2b6f96,
+    tee: 0xd6e9f9,
+    flag: 0xff4b4b,
+    skyTop: 0x5f8fc9,
+    skyHorizon: 0xe6f0fb,
+    fog: 0xe8f1fb,
+    hill: 0xc8d8e8,
+    cloud: 0xffffff,
+    pine: 0x2f7a52,
+    roundTree: 0x7fae86,
+    trunk: 0x6b5548,
+    cactus: 0x4f8f45,
+    rock: 0x9aa2a8,
+    deadWood: 0x6f5b4c,
+  },
+  light: {
+    hemiSky: 0xeaf4ff,
+    hemiGround: 0xc8d8e8,
+    hemiIntensity: 1.7,
+    sunColor: 0xfff6e8,
+    sunIntensity: 1.35,
+    sunDirection: [0.3, 0.72, -0.4],
+    fogNear: 170,
+    fogFar: 1100,
+  },
+  water: {
+    base: 0x3aa0d8,
+    specular: 0xeaf8ff,
+    shininess: 140,
+    opacity: 0.82,
+  },
+  detail: {
+    base: "#ffffff",
+    light: "rgba(255,255,255,0.7)",
+    dark: "rgba(140,170,210,0.12)",
+  },
+  trees: {
+    pineLayers: [
+      [1.9, 2.8, 1.5],
+      [1.5, 2.5, 2.9],
+      [1.05, 2.2, 4.2],
+    ],
+    pineHue: 0.04,
+    pineLight: 0.08,
+    pineLayerLight: 0.035,
+    roundScale: [2.15, 1.95, 2.15],
+    roundHeight: 4.0,
+    roundSecondOffset: [1.6, 1.4],
+    roundSecondHeight: 5.3,
+    roundSecondScale: 1.35,
+    roundHue: 0.05,
+    roundLight: 0.08,
+    roundSecondLight: 0.05,
+  },
+  decor: {
+    grass: 0x9fb8c8,
+    flower: 0x7fb0d8,
+    bush: 0x8fa8b8,
+  },
+  snowCap: true,
+  deadTrees: 16,
+};

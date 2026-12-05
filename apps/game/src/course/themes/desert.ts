@@ -1,0 +1,80 @@
+import type { Theme } from "./types";
+
+/**
+ * desert（沙漠峡谷）：红岩与仙人掌。
+ * 地形偏暖、天空发白、太阳更高更刺眼；水只剩一小片绿洲。
+ */
+export const desert: Theme = {
+  id: "desert",
+  label: "沙漠峡谷",
+  palette: {
+    fairway: 0xd6b06a,
+    fairwayStripe: 0xc9a25c,
+    green: 0xa3c268,
+    greenStripe: 0x97b85d,
+    rough: 0xc09a5f,
+    semiRough: 0xcba662,
+    ob: 0xa6804d,
+    sand: 0xe9d096,
+    waterDeep: 0x2c7f8c,
+    tee: 0xd6b06a,
+    flag: 0xff4b4b,
+    skyTop: 0x2f7fd0,
+    skyHorizon: 0xf6dcae,
+    fog: 0xf2d8aa,
+    hill: 0xbf9666,
+    cloud: 0xfff4e2,
+    pine: 0x6f8f4a,
+    roundTree: 0x7d9a52,
+    trunk: 0x8a6a44,
+    cactus: 0x4f8f45,
+    rock: 0xa8724a,
+    deadWood: 0x7a6350,
+  },
+  light: {
+    hemiSky: 0xffe9c4,
+    hemiGround: 0xc79a5e,
+    hemiIntensity: 1.75,
+    sunColor: 0xfff0c0,
+    sunIntensity: 1.9,
+    sunDirection: [0.72, 0.62, 0.34],
+    fogNear: 220,
+    fogFar: 1400,
+  },
+  water: {
+    base: 0x35b3c4,
+    specular: 0xbdf0f5,
+    shininess: 100,
+    opacity: 0.85,
+  },
+  detail: {
+    base: "#f7efdc",
+    light: "rgba(255,255,255,0.5)",
+    dark: "rgba(150,110,60,0.10)",
+  },
+  trees: {
+    pineLayers: [
+      [1.9, 2.8, 1.5],
+      [1.5, 2.5, 2.9],
+      [1.05, 2.2, 4.2],
+    ],
+    pineHue: 0.04,
+    pineLight: 0.08,
+    pineLayerLight: 0.035,
+    roundScale: [2.15, 1.95, 2.15],
+    roundHeight: 4.0,
+    roundSecondOffset: [1.6, 1.4],
+    roundSecondHeight: 5.3,
+    roundSecondScale: 1.35,
+    roundHue: 0.05,
+    roundLight: 0.08,
+    roundSecondLight: 0.05,
+  },
+  decor: {
+    grass: 0xb59a5e,
+    flower: 0xff9a4a,
+    bush: 0x8f7a44,
+  },
+  snowCap: false,
+  deadTrees: 0,
+};
