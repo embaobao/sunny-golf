@@ -22,7 +22,9 @@ HOLES.forEach((def, index) => {
         res.suggestedPar +
         "  难度 " +
         res.difficulty +
-        "/5",
+        "/5" +
+        "  搜索节点 " +
+        res.nodes,
     );
   } else {
     failed++;

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createModel, type HoleDef } from "@sunny-golf/core";
 import { HOLES } from "../src/index";
-import { difficultyOf, shotTargets, solveHole } from "../src/solver";
+import { difficultyOf, MAX_NODES, shotTargets, solveHole } from "../src/solver";
 
 /**
  * 一条合成出来的狗腿洞：第一段向北，第二段向东拐弯。
@@ -27,6 +27,28 @@ const DOGLEG: HoleDef = {
     { x: 14, z: -48, s: 1.1, type: "pine" },
     { x: 40, z: -102, s: 1.2, type: "round" },
   ],
+};
+
+/**
+ * 一条超长洞：十二杆打不到，但每一杆都有候选落点，回溯会一层一层展开。
+ * 用来验证搜索预算能让无解的关卡快速失败。
+ */
+const LONG: HoleDef = {
+  name: "测试超长",
+  par: 6,
+  seed: 7,
+  tee: { x: 0, z: 0 },
+  green: { x: 0, z: -1300, r: 9.5, slopeX: 0, slopeZ: 0 },
+  hole: { x: 0, z: -1302 },
+  path: [
+    { x: 0, z: 3 },
+    { x: 0, z: -1300 },
+  ],
+  fairwayWidth: 14,
+  roughWidth: 22,
+  bunkers: [],
+  waters: [],
+  trees: [],
 };
 
 const points = (course: ReturnType<typeof createModel>, x: number, z: number) =>
@@ -61,6 +83,7 @@ test("求解结果给出建议标准杆与难度", () => {
 });
 
 test("每一洞都能求解并给出难度", () => {
+  let maxNodes = 0;
   for (const [index, def] of HOLES.entries()) {
     const res = solveHole(def, index);
     expect(res.ok).toBe(true);
@@ -68,5 +91,16 @@ test("每一洞都能求解并给出难度", () => {
     expect(res.suggestedPar).toBeLessThanOrEqual(6);
     expect(res.difficulty).toBeGreaterThanOrEqual(1);
     expect(res.difficulty).toBeLessThanOrEqual(5);
+    expect(res.nodes).toBeGreaterThan(0);
+    maxNodes = Math.max(maxNodes, res.nodes ?? 0);
   }
+  // 搜索预算要给实测的最大节点数留十倍余量：新洞更费搜索时要把预算调高
+  expect(maxNodes * 10).toBeLessThanOrEqual(MAX_NODES);
+});
+
+test("搜索预算用尽时失败并说明原因", () => {
+  const res = solveHole(LONG, 0, 2);
+  expect(res.ok).toBe(false);
+  expect(res.reason).toContain("搜索预算用尽");
+  expect(res.nodes).toBe(2);
 });

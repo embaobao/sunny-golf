@@ -17,6 +17,14 @@ const MAX_STROKES = 12;
 /** 一杆最多试几个候选：最好的那杆走不通就退到下一个 */
 const BRANCH = 4;
 
+/**
+ * 搜索预算：最多展开多少个节点（一个节点 = 在一个球位上把候选扫一遍）。
+ * 可解的关卡很快就能找到方案；无解的关卡会让回溯一层一层展开，没有上限时会卡死校验命令。
+ * 九洞实测最多展开 4 个节点，这里留十倍余量（无解的关卡最坏约二十秒内失败）。
+ * 求解器测试会守住「十倍余量」这条线：新洞更费搜索时要把预算调高。
+ */
+export const MAX_NODES = 40;
+
 /* 扫描参数：粗扫找大致落点，细扫把最好的一杆调准 */
 const YAW_STEP = 0.06; // 粗扫偏航步长 (rad)
 const YAW_FINE = 0.02; // 细扫偏航步长 (rad)
@@ -51,6 +59,8 @@ export interface SolveResult {
   suggestedPar?: number;
   /** 难度 1–5：按球道宽度、障碍与风推出来的，只给关卡校验命令用 */
   difficulty?: number;
+  /** 搜索展开的节点数：只给关卡校验命令用 */
+  nodes?: number;
 }
 
 /** 一个候选落点 */
@@ -219,8 +229,11 @@ export function difficultyOf(def: HoleDef): number {
   return clamp(Math.round(d), 1, 5);
 }
 
-/** 贪心求解一洞：返回 { ok, strokes, shots, reason } */
-export function solveHole(def: HoleDef, index: number): SolveResult {
+/**
+ * 带回溯地求解一洞：返回 { ok, strokes, shots, reason }。
+ * maxNodes 是搜索预算，用尽即失败；只在测试里需要调小。
+ */
+export function solveHole(def: HoleDef, index: number, maxNodes = MAX_NODES): SolveResult {
   const course = createModel(def, index);
   const physics = createPhysics();
   physics.setCourse(course);
@@ -228,18 +241,30 @@ export function solveHole(def: HoleDef, index: number): SolveResult {
   const shots: ShotRecord[] = [];
   const attempts: ShotRecord[] = [];
   let strokes = 0;
+  let nodes = 0;
+  let exhausted = false;
 
   /**
    * 从 (x, z) 往下求解：每个候选都真打一杆，走不通就退到下一个候选。
    * 落水与出界按罚杆算（回到本杆起点，杆数 +2）。
    */
   function search(x: number, z: number): boolean {
+    if (nodes >= maxNodes) {
+      exhausted = true;
+      return false;
+    }
     if (strokes >= MAX_STROKES) return false;
+    nodes++;
     physics.place(x, z);
     const cands = findCandidates(course, physics, x, z);
     const limit = Math.min(BRANCH, cands.length);
     for (let i = 0; i < limit; i++) {
       if (strokes >= MAX_STROKES) break;
+      // 预算用尽后不再试剩下的候选：一路退回去，让上层也立刻收手
+      if (nodes >= maxNodes) {
+        exhausted = true;
+        break;
+      }
       const c = cands[i];
       physics.place(x, z);
       strokes++;
@@ -277,11 +302,13 @@ export function solveHole(def: HoleDef, index: number): SolveResult {
   }
 
   if (!search(course.tee.x, course.tee.z)) {
-    return {
-      ok: false,
-      reason: strokes >= MAX_STROKES ? "超过 " + MAX_STROKES + " 杆仍未进洞" : "找不到可行方案",
-      shots: attempts,
-    };
+    // 回溯会把杆数减回去，所以预算用尽要单独记，不能靠杆数判断
+    const reason = exhausted
+      ? "搜索预算用尽（已展开 " + nodes + " 个节点，上限 " + maxNodes + "）"
+      : strokes >= MAX_STROKES
+        ? "超过 " + MAX_STROKES + " 杆仍未进洞"
+        : "找不到可行方案";
+    return { ok: false, reason, shots: attempts, nodes };
   }
   return {
     ok: true,
@@ -289,5 +316,6 @@ export function solveHole(def: HoleDef, index: number): SolveResult {
     shots,
     suggestedPar: clamp(strokes + 1, 3, 6),
     difficulty: difficultyOf(def),
+    nodes,
   };
 }
