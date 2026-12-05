@@ -82,9 +82,9 @@ test("求解结果给出建议标准杆与难度", () => {
   expect(difficultyOf(DOGLEG)).toBeGreaterThan(difficultyOf(HOLES[0]));
 });
 
-test("每一洞都能求解并给出难度", () => {
-  let maxNodes = 0;
-  for (const [index, def] of HOLES.entries()) {
+// 一洞一个测试：九洞合在一个测试里会超过单测的默认超时（本地 4.4 秒，远端 CI 7.7 秒）
+for (const [index, def] of HOLES.entries()) {
+  test(`${def.name} 能求解并给出建议标准杆、难度与节点数`, () => {
     const res = solveHole(def, index);
     expect(res.ok).toBe(true);
     expect(res.suggestedPar).toBeGreaterThanOrEqual(3);
@@ -92,11 +92,10 @@ test("每一洞都能求解并给出难度", () => {
     expect(res.difficulty).toBeGreaterThanOrEqual(1);
     expect(res.difficulty).toBeLessThanOrEqual(5);
     expect(res.nodes).toBeGreaterThan(0);
-    maxNodes = Math.max(maxNodes, res.nodes ?? 0);
-  }
-  // 搜索预算要给实测的最大节点数留十倍余量：新洞更费搜索时要把预算调高
-  expect(maxNodes * 10).toBeLessThanOrEqual(MAX_NODES);
-});
+    // 搜索预算要给实测的节点数留十倍余量：新洞更费搜索时要把预算调高
+    expect((res.nodes ?? 0) * 10).toBeLessThanOrEqual(MAX_NODES);
+  });
+}
 
 test("搜索预算用尽时失败并说明原因", () => {
   const res = solveHole(LONG, 0, 2);
