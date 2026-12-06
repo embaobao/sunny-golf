@@ -353,6 +353,8 @@ const regionFlow = await page.evaluate(() => {
     Array.from(open()?.querySelectorAll('[data-slot="button"]') ?? []).map(
       (b) => b.textContent ?? "",
     );
+  const stat = (name: string) =>
+    open()?.querySelector('[data-stat="' + name + '"]')?.textContent ?? null;
   const click = (label: string): boolean => {
     const btn = Array.from(open()?.querySelectorAll('[data-slot="button"]') ?? []).find(
       (b) => b.textContent === label,
@@ -390,6 +392,7 @@ const regionFlow = await page.evaluate(() => {
     const out = {
       kicker: panel?.querySelector("p")?.textContent ?? null,
       button: button,
+      coins: stat("coins"),
       record: panel?.querySelector<HTMLElement>('[data-slot="new-record"]')?.hidden === true,
     };
     click(button);
@@ -407,10 +410,13 @@ const regionFlow = await page.evaluate(() => {
       rows: Array.from(sum?.querySelectorAll("tbody tr") ?? []).map((r) => r.textContent ?? ""),
       buttons: buttonLabels(),
       best: sum?.querySelectorAll("p")[2]?.textContent ?? null,
+      coins: stat("round-coins"),
     };
   };
 
   // 1) 晨露湾三洞 → 地区结算 → 回到地区选择
+  // 先在本地区惊扰一只动物：地区结算的「金币」要把这笔小动物金币算进去
+  const startled = d.animals.startle("rabbit");
   const first = playRegion();
   const backClicked = click("回到地区选择");
   const selectTitle = open()?.querySelector("h2")?.textContent ?? null;
@@ -436,6 +442,7 @@ const regionFlow = await page.evaluate(() => {
     label: c.getAttribute("aria-label") ?? "",
   }));
   return {
+    startled: startled,
     first: first,
     backClicked: backClicked,
     selectTitle: selectTitle,
@@ -486,6 +493,24 @@ expect(
 expect(
   regionFlow.first.holes[2]?.button === "查看地区成绩",
   "地区最后一洞的按钮 " + regionFlow.first.holes[2]?.button,
+);
+// 地区结算的「金币」= 三洞金币 + 本地区的小动物金币；没惊扰过动物的地区只有三洞金币
+const firstHoleCoins = regionFlow.first.holes.reduce((n, h) => n + Number(h.coins ?? 0), 0);
+const secondHoleCoins = regionFlow.second.holes.reduce((n, h) => n + Number(h.coins ?? 0), 0);
+expect(regionFlow.startled === true, "应能惊扰晨露湾第 1 洞的兔子");
+expect(
+  regionFlow.first.coins === String(firstHoleCoins + 3),
+  "晨露湾结算的金币应含本地区的小动物金币（" +
+    firstHoleCoins +
+    " + 3），实际 " +
+    regionFlow.first.coins,
+);
+expect(
+  regionFlow.second.coins === String(secondHoleCoins),
+  "沙漠峡谷没惊扰过动物，结算金币应等于三洞金币之和 " +
+    secondHoleCoins +
+    "，实际 " +
+    regionFlow.second.coins,
 );
 expect(regionFlow.backClicked === true, "地区结算里应能回到地区选择");
 expect(regionFlow.selectTitle === "选择地区", "回到地区选择后的标题 " + regionFlow.selectTitle);
@@ -1091,6 +1116,97 @@ expect(
   "一轮后金币应增加 " + wantRoundCoins + "，实际 " + (tour.coins - beforeTour.coins),
 );
 expect(tour.hud === String(tour.coins), "HUD 金币应与档案一致 " + tour.hud);
+
+/* ---------- 打完一轮后重打一个地区：轮数不再加；再打一轮后本轮重新计数 ---------- */
+const replay = await page.evaluate(() => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  d.freeze(true);
+  const open = () => document.querySelector('[data-slot="screen"][data-open="true"]');
+  const click = (label: string): boolean => {
+    const btn = Array.from(open()?.querySelectorAll('[data-slot="button"]') ?? []).find(
+      (b) => b.textContent === label,
+    );
+    if (!btn) return false;
+    (btn as HTMLElement).click();
+    return true;
+  };
+  const wait = (states: string[]): string => {
+    let n = 0;
+    while (!states.includes(G.Game.getSnapshot().state) && n < 600) {
+      d.advance(1, 1 / 60);
+      n++;
+    }
+    return G.Game.getSnapshot().state;
+  };
+  const playRegion = (): string | null => {
+    for (let i = 0; i < 3; i++) {
+      d.puttToHole();
+      let n = 0;
+      while (G.Game.getSnapshot().state !== "holeSummary" && n < 1200) {
+        d.advance(1, 1 / 60);
+        n++;
+      }
+      click(open()?.querySelector('[data-slot="button"]')?.textContent ?? "");
+      wait(["aiming", "gameOver"]);
+    }
+    return open()?.querySelector('[data-slot="button"]')?.textContent ?? null;
+  };
+  // 总成绩 → 回到地区选择 → 重打雪峰三洞 → 查看总成绩
+  const back = click("回到地区选择");
+  const selectState = wait(["regionSelect"]);
+  document
+    .querySelector<HTMLElement>('[data-slot="region-card"][data-region="snow-peak"]')
+    ?.click();
+  const aimState = wait(["aiming"]);
+  const regionLabel = playRegion();
+  click(regionLabel ?? "");
+  wait(["gameOver"]);
+  const afterReplay = {
+    rounds: G.Profile.getProfile().stats.rounds,
+    rows: open()?.querySelectorAll("tbody tr").length ?? 0,
+  };
+  // 再打一轮：从第一个地区重新开始，本轮重新计数（只打完一个地区时主按钮是「下一地区」）
+  const again = click("再打一轮");
+  const restartState = wait(["aiming"]);
+  const snap = G.Game.getSnapshot();
+  const firstLabel = playRegion();
+  return {
+    back: back,
+    selectState: selectState,
+    aimState: aimState,
+    regionLabel: regionLabel,
+    afterReplay: afterReplay,
+    again: again,
+    restartState: restartState,
+    region: snap.region,
+    hole: snap.hole,
+    firstLabel: firstLabel,
+    rounds: G.Profile.getProfile().stats.rounds,
+  };
+});
+expect(replay.back === true, "总成绩里应能回到地区选择");
+expect(replay.selectState === "regionSelect", "回到地区选择后的状态 " + replay.selectState);
+expect(replay.aimState === "aiming", "重选雪峰后的状态 " + replay.aimState);
+expect(
+  replay.regionLabel === "查看总成绩",
+  "六个地区都打过，地区结算主按钮应是「查看总成绩」，实际 " + replay.regionLabel,
+);
+expect(
+  replay.afterReplay.rounds === 1,
+  "重打一个地区再看总成绩不应再记一轮，实际 " + replay.afterReplay.rounds,
+);
+expect(replay.afterReplay.rows === 19, "总成绩仍是 18 洞 + 合计，实际 " + replay.afterReplay.rows);
+expect(replay.again === true, "总成绩里应能再打一轮");
+expect(
+  replay.restartState === "aiming" && replay.region === "morning-bay" && replay.hole === 1,
+  "再打一轮后应从晨露湾第 1 洞开始 " + JSON.stringify(replay),
+);
+expect(
+  replay.firstLabel === "下一地区",
+  "新一轮只打完一个地区，主按钮应是「下一地区」，实际 " + replay.firstLabel,
+);
+expect(replay.rounds === 1, "新一轮没打完不应记轮数，实际 " + replay.rounds);
 
 /* ---------- 小动物：球经过身边就惊扰，金币 +3、档案 +1、HUD 同步 ---------- */
 const animals = await page.evaluate(() => {

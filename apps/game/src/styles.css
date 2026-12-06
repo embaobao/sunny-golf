@@ -6,6 +6,9 @@
 /* 矮横屏：高度不超过 480px 的横屏（手机横持） */
 @custom-variant short-landscape (@media (orientation: landscape) and (max-height: 480px));
 
+/* 极矮横屏：高度不超过 340px 的横屏（小屏手机横持） */
+@custom-variant tiny-landscape (@media (orientation: landscape) and (max-height: 340px));
+
 /* =========================================================
  * 基础与移动端防误触
  * ========================================================= */

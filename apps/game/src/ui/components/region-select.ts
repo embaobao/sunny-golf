@@ -53,7 +53,7 @@ function createCard(store: UIStore): Card {
         "flex w-full items-center gap-3 rounded-xl border border-glass-line bg-white/60 " +
         "px-3 py-2.5 text-left shadow-[0_2px_10px_rgba(16,56,43,0.14)] " +
         "transition-transform duration-100 outline-none active:scale-[.99] " +
-        "focus-visible:ring-3 focus-visible:ring-white/80",
+        "focus-visible:ring-3 focus-visible:ring-white/80 tiny-landscape:py-1.5",
       dataset: { slot: "region-card" },
       on: {
         click: () => {
@@ -86,7 +86,7 @@ export function createRegionSelectScreen(store: UIStore): HTMLElement {
     // 矮横屏（手机横持）改成两列：六个地区一屏看全，不用滚
     class:
       "flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain touch-pan-y " +
-      "short-landscape:grid short-landscape:grid-cols-2",
+      "short-landscape:grid short-landscape:grid-cols-2 tiny-landscape:gap-2",
     dataset: { slot: "region-cards" },
   });
   // 旧版的全局最好成绩：只读，不再写入
@@ -139,7 +139,9 @@ export function createRegionSelectScreen(store: UIStore): HTMLElement {
         {
           class:
             "mt-1.5 mb-3 text-[13px] leading-[1.4] font-bold text-white/90 text-shadow-soft " +
-            "short-landscape:mt-0.5 short-landscape:mb-1.5 short-landscape:text-[12px]",
+            "short-landscape:mt-0.5 short-landscape:mb-1.5 short-landscape:text-[12px] " +
+            // 极矮的横屏（高度不超过 340px）：省掉这一行，三行卡片才放得下
+            "tiny-landscape:hidden",
         },
         "每个地区三洞 · 打完给出地区成绩",
       ),
