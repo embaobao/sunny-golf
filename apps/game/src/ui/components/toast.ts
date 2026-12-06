@@ -19,12 +19,14 @@ export function createToast(store: UIStore): HTMLElement {
   );
 
   let timer = 0;
+  let frame = 0;
   /** 已经写进正文的提示 id：同一条提示只重建一次正文 */
   let shownId = -1;
   store.watch(
     (s) => s.toast,
     (toast) => {
       window.clearTimeout(timer);
+      window.cancelAnimationFrame(frame);
       if (!toast) {
         el.dataset.on = "false";
         return;
@@ -46,11 +48,18 @@ export function createToast(store: UIStore): HTMLElement {
       el.dataset.tone = toast.tone;
       el.dataset.on = toast.on ? "true" : "false";
       if (toast.on) {
-        timer = window.setTimeout(() => {
-          store.setState((s) =>
-            s.toast && s.toast.id === toast.id ? { toast: { ...s.toast, on: false } } : s,
-          );
-        }, toast.duration);
+        // 时长从提示真正画出来之后才开始算：进洞后的第一帧要编译新着色器，
+        // 慢设备上这一帧可能比提示本身还久，提示会一次都看不到。
+        // 第一次 rAF 在画这一帧之前，第二次在画完这一帧之后。
+        frame = window.requestAnimationFrame(() => {
+          frame = window.requestAnimationFrame(() => {
+            timer = window.setTimeout(() => {
+              store.setState((s) =>
+                s.toast && s.toast.id === toast.id ? { toast: { ...s.toast, on: false } } : s,
+              );
+            }, toast.duration);
+          });
+        });
       }
     },
   );

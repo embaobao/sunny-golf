@@ -190,6 +190,42 @@ expect(hud.checked === 1, "应只有一个选中的球杆");
 expect(hud.toastOn === "true" && (hud.toast ?? "").includes("第 1 洞"), "开局提示 " + hud.toast);
 expect(hud.hintOn === "true", "操作提示应显示");
 
+/* ---------- 提示的时长从画出来之后才开始算 ---------- */
+// 进洞后的第一帧要编译新着色器，慢设备上可能比提示本身还久。
+// 这里把主线程卡住 1.5 秒（比提示的 0.6 秒久得多）再放行：提示仍应在显示。
+await page.evaluate(
+  () =>
+    new Promise<boolean>((resolve) => {
+      window.SunnyGolf.UIManager.toast("计时测试", "", "info", 600);
+      requestAnimationFrame(() => {
+        const end = performance.now() + 1500;
+        while (performance.now() < end) {
+          // 卡住主线程：这一帧画不出来
+        }
+        resolve(true);
+      });
+    }),
+);
+const toastAfterStall = await page.evaluate(
+  () =>
+    new Promise<string | null>((resolve) => {
+      // 等三帧：放行后的第一帧里提示才开始计时，这时离 0.6 秒还远
+      const step = (left: number): void => {
+        if (left === 0) {
+          resolve(document.querySelector('[data-slot="toast"]')?.getAttribute("data-on") ?? null);
+          return;
+        }
+        requestAnimationFrame(() => step(left - 1));
+      };
+      step(3);
+    }),
+);
+expect(
+  toastAfterStall === "true",
+  "主线程卡住比提示还久时提示不应提前消失，实际 " + toastAfterStall,
+);
+await page.evaluate(() => window.SunnyGolf.UIManager.hideToast());
+
 /* ---------- 对局中：地标与环境粒子显示 ---------- */
 const playScenery = await page.evaluate(() => {
   const d = window.SunnyGolf.Game._debug;
