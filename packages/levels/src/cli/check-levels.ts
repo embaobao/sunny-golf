@@ -1,9 +1,11 @@
 import { HOLES, LEVEL_PACKS } from "../index";
 import { solveHole } from "../solver";
-import { validateLevelPacks } from "../validate";
+import { validateLandmarks, validateLevelPacks } from "../validate";
 
 // 先用 schema 校验关卡数据：字段缺失或类型不对会直接抛错
 validateLevelPacks(LEVEL_PACKS);
+// 再核对地标：全部落在界外，有违反直接抛错
+const landmarks = validateLandmarks(LEVEL_PACKS);
 
 let failed = 0;
 HOLES.forEach((def, index) => {
@@ -29,6 +31,23 @@ HOLES.forEach((def, index) => {
   } else {
     failed++;
     console.error("失败  " + label + "  " + res.reason);
+  }
+  // 这一洞的地标：类型与落点（界外判定）
+  const mine = landmarks.filter((l) => l.packId === def.packId && l.holeName === def.name);
+  for (const l of mine) {
+    console.log(
+      "地标  " +
+        label +
+        "  " +
+        l.type +
+        "  (" +
+        l.x.toFixed(1) +
+        ", " +
+        l.z.toFixed(1) +
+        ")  " +
+        l.surface +
+        (l.outOfBounds ? " 界外" : " 界内"),
+    );
   }
 });
 
