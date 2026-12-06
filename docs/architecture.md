@@ -12,7 +12,9 @@
 | 主题 | `apps/game/src/course/themes/**` | 一套主题 = 配色、光照、雾、水体、树与点缀物的参数表。`getTheme(id)` 按主题取值；`meadow` 的每个值都引用 `Config` 里的同名常量（与 1.0 逐位一致），其余主题各自一份。主题只放数据，不放逻辑 |
 | 植被 | `apps/game/src/course/vegetation.ts` | 程序化建模库：按主题给树建模，全部用 `InstancedMesh`。松树与圆冠树沿用 1.0 的几何参数与 HSL 偏移；另有仙人掌、岩石、樱花与枫树、覆雪松树、枯树（枯树是纯装饰、没有碰撞，只放在出界区） |
 | 点缀物 | `apps/game/src/course/decor.ts`、`apps/game/src/course/placement.ts` | 草丛、花与灌木：位置由 `createRng(def.seed ^ 常量)` 派生；草丛与花落在长草与出界区，灌木没有碰撞、只放在出界区；菜单状态隐藏。`placement.ts` 是「沿球道取点」的纯计算，植被与点缀物共用 |
-| SceneManager | `apps/game/src/scene.ts` | 渲染器、场景、光照、天空、云、远山 |
+| 地标 | `packages/core/src/landmarks.ts`、`apps/game/src/course/landmarks.ts` | 类型按地区取（六个地区六种），位置由 `createRng(def.seed ^ 常量)` 推导并严格落在界外（`surfaceAt === "ob"`）；只做外观，风车叶片转动、灯塔灯室发光，静态部分合并成一个带顶点色的网格 |
+| 环境粒子 | `apps/game/src/course/particles.ts` | 按主题分配：meadow 浮尘、desert 沙尘、sakura 花瓣与枫叶、snow 飘雪；每类一个 `InstancedMesh`，数量乘画质预算，菜单状态隐藏 |
+| SceneManager | `apps/game/src/scene.ts` | 渲染器、场景、光照、天空、云、远山、实时阴影 |
 | BallPhysics | `packages/core/src/physics.ts` | 固定步长积分、弹跳、滚动、落水、出界、进洞、预览模拟 |
 | Effects | `apps/game/src/effects.ts` | 粒子与扩散光环 |
 | feel-core | `apps/game/src/feel-core.ts` | 手感与反馈的纯函数：挥杆角度与时长、命中停顿、镜头后拉与视场角、震动创伤值、慢动作目标、振动时长 |
@@ -96,7 +98,26 @@ boot → menu → regionSelect → aiming → charging → ballFlying → ballRo
 
 判定逻辑与渲染、DOM 完全隔离，所以 `apps/game/tests/perf-core.test.ts` 能在 Bun 里直接测。`?fps=1` 打开帧率浮层，显示帧率、帧时间、后期档位、像素比与绘制调用。
 
-档位链每级还带一个特效预算 `fx`（1.0 / 1.0 / 0.8 / 0.6 / 0.4），降档时粒子、速度线、风粒子与彩带的数量按预算缩减。
+档位链每级还带一个特效预算 `fx`（1.0 / 1.0 / 0.8 / 0.6 / 0.4），降档时粒子、速度线、风粒子与彩带的数量按预算缩减；点缀物（草丛、花、灌木）的密度另有一个 `decor` 预算。
+
+### 画质档位设置（自动 / 高 / 中 / 低）
+
+暂停面板里可以选画质，存进 `sunny-golf-3d.settings.v1`（逐字段校验，旧档没有这个字段就用默认值「自动」）：
+
+| 档位 | 后期 | 分辨率 | 特效预算 | 点缀密度 | 实时阴影 |
+| --- | --- | --- | --- | --- | --- |
+| 自动 | 沿用上面的降档链 | — | — | — | 关 |
+| 高 | 泛光 | 100% | 1.0 | 1.0 | 开（只在对局中） |
+| 中 | 调色 | 100% | 1.0 | 1.0 | 关 |
+| 低 | 直出 | 75% | 0.6 | 0.5 | 关 |
+
+地址栏的 `?post=` `?scale=` `?auto=` `?fps=` 仍然优先于设置里的档位；`Quality.setTier(tier)` 是公开 API，切换时立即生效且**不写设置**（截图脚本用它切档位，不落盘、不污染存档）。
+
+### 实时阴影
+
+实时阴影只影响树与地标（球仍用假阴影），且只在对局中开启。阴影贴图在初始化时就开着（`renderer.shadowMap.enabled = true`），开关靠 `sun.shadow.intensity` 在 0 与 1 之间切换：`shadow.intensity` 每帧上传成 uniform，着色器的 `getShadow()` 返回 `mix(1.0, shadow, shadowIntensity)`，强度为 0 时结果精确是 1.0。**这样开关不会重编译着色器**——真去改 `shadowMap.enabled` 会让所有材质换 define，切换那一帧会卡一下。
+
+关的时候另外把 `renderer.shadowMap.autoUpdate` 关掉，阴影贴图那一趟就不渲染了。开着的时候阴影相机跟着注视点走（正交范围 ±58 米，1024×1024），树与地标的 `castShadow` 打开、地形的 `receiveShadow` 打开；假树影（`buildTreeShadows` 的柔和圆片）在实时阴影开启时隐藏，两者重叠会发黑。
 
 ## 手感与动态反馈
 
@@ -107,7 +128,7 @@ boot → menu → regionSelect → aiming → charging → ballFlying → ballRo
 | 拉弓 | `ui/components/aim-overlay.ts`、`club.ts`、`camera.ts` | 屏幕上的刻度环与功率弧每次拖动只写两个属性；球杆后拉角跟随力度（带阻尼），镜头后拉并拉宽视场角 |
 | 击球瞬间 | `game.ts`、`effects.ts`、`camera.ts` | 松手后先下挥（至少渲染 2 帧），接触时给球初速度、命中停顿、冲击环、镜头震动、振动与音效；停顿结束的那一帧球杆进入随挥 |
 | 振动 | `haptics.ts` | 蓄力每跨一档、击球、落地、撞树、落水、出界、进洞各有时长；设备不支持时自动降级 |
-| 动态 | `trail.ts`、`speed-lines.ts`、`effects.ts`、`confetti.ts`、`wind.ts` | 飞行拖尾丝带、速度线、按地表变化的落地粒子（草屑 / 沙尘 / 水）、进洞彩带与慢动作、环境风粒子 |
-| 设置 | `settings.ts`、`ui/components/pause-screen.ts` | 音效 / 振动 / 镜头震动 / 预览含风四个开关，持久化到 `localStorage` |
+| 动态 | `trail.ts`、`speed-lines.ts`、`effects.ts`、`confetti.ts`、`wind.ts`、`course/particles.ts` | 飞行拖尾丝带、速度线、按地表变化的落地粒子（草屑 / 沙尘 / 水）、进洞彩带与慢动作、环境风粒子、按主题的环境粒子（花瓣 / 枫叶 / 雪 / 沙尘 / 浮尘） |
+| 设置 | `settings.ts`、`ui/components/pause-screen.ts` | 音效 / 振动 / 镜头震动 / 预览含风四个开关与画质档位（自动 / 高 / 中 / 低），持久化到 `localStorage` |
 
-手感数值集中在 `feel-core.ts` 的纯函数里（`Config.FEEL` 提供参数），特效数量乘画质档位的 `fx` 预算。菜单状态下不显示球杆、拖尾、速度线、彩带与风粒子。
+手感数值集中在 `feel-core.ts` 的纯函数里（`Config.FEEL` 提供参数），特效数量乘画质档位的 `fx` 预算。菜单状态下不显示球杆、拖尾、速度线、彩带、风粒子、地标与环境粒子，实时阴影也不开——菜单画面必须与 1.0 逐像素一致。

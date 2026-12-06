@@ -43,6 +43,7 @@
 | `trees` | 场内树的位置、大小与类型（`pine` 松树、`round` 圆冠树、`cactus` 仙人掌、`rock` 岩石） |
 | `theme` | 可选：本洞的主题（`meadow` 晨露草地、`desert` 沙漠峡谷、`sakura` 樱花庭院、`snow` 雪峰）。缺省时用所在球场包的 `theme`，再缺省是 `meadow` |
 | `wind` | 可选：本洞的风 `{ dirDeg, speed }`；`dirDeg` 是风吹向的方向（0 = `-z`，90 = `+x`），`speed` 是风速（0–9 m/s）；不写就是无风 |
+| `features` | 可选：这一洞的地标。`{ type, x?, z?, rotDeg? }`；`x` / `z` 省略时按球洞几何确定性推导，给出时必须落在界外（见下） |
 | `waterStrict` | 可选：`true` 时只有 `waters` 声明的水池范围内、低于水位的地形才算水；缺省 `false` 是 1.0 行为（任何低于水位的地形都算水）。第 1 洞保持缺省，新洞一律写 `true` |
 
 球场包顶层还有一个可选的 `theme`：本包里所有洞的默认主题（洞自己的 `theme` 优先）。
@@ -61,6 +62,26 @@
 主题的合并规则是「洞自身 → 球场包 → meadow」：`packages/levels` 的 `flattenPacks()` 在展开球场包时把生效的主题写进每个洞，运行时与关卡校验用的是同一份展开结果。
 
 场外森林带的树种也按主题走：meadow 是松树与圆冠树（比例与 1.0 一致），desert 是仙人掌与岩石，sakura 全是圆冠树，snow 以松树为主。`cactus` 与 `rock` 没有树冠，只走树干圆柱碰撞。
+
+## 地标
+
+地标只做外观、不参与物理（风车叶片转动、灯塔灯室发光），但**必须严格落在界外**：有体积又没有碰撞的东西不进可打区域，与灌木、枯树同一条红线。界外判定用 core 现成的 `CourseModel.surfaceAt(x, z) === "ob"`（到球道中线的距离大于 `roughWidth` 即为界外），关卡校验会逐个断言。
+
+- 缺省时不用写 `features`：每个地区配一种地标（见下表），位置由 `createRng(def.seed ^ 常量)` 推导，同一个洞每次生成都在同一个位置（不用 `Math.random`）。
+- 地标落在球道中线外 5–14 米的树线前排空地里（与树至少隔 5 米），朝向球道。
+- 要自己指定就在 `features` 里写：`{ "type": "windmill", "x": 30, "z": -40 }`。`x` 与 `z` 要么都写要么都不写；给了就必须通过同一套界外校验，否则 `bun run check:levels` 直接报错。
+- `rotDeg` 是朝向（度，正前方是 `+Z`），省略时朝向球道。
+
+| 地区（球场包 id） | 地标类型 |
+| --- | --- |
+| 晨露湾 `morning-bay` | 灯塔 `lighthouse` |
+| 松风拐角 `pine-bend` | 木屋 `cabin` |
+| 镜湖长廊 `mirror-lake` | 桥 `bridge` |
+| 沙漠峡谷 `desert-canyon` | 风车 `windmill` |
+| 樱花庭院 `sakura-court` | 石灯笼 `lantern` |
+| 雪峰 `snow-peak` | 观景台 `lookout` |
+
+地标类型按**地区**取，不按主题取：前三个地区共用 `meadow` 主题，按主题取会得到三个一样的地标。类型表在 `packages/core/src/landmarks.ts` 的 `REGION_LANDMARKS`，由 `packages/levels/tests/landmarks.test.ts` 钉住。
 
 ## 坐标约定
 
@@ -115,7 +136,7 @@
 bun run check:levels
 ```
 
-校验器分两步：先用 `LevelPackSchema`（定义在 `packages/core/src/level-schema.ts`）校验全部球场包，字段缺失或类型不对会直接抛错；再用物理核心自动求解每一洞（`packages/levels/src/solver.ts`）：
+校验器分三步：先用 `LevelPackSchema`（定义在 `packages/core/src/level-schema.ts`）校验全部球场包，字段缺失或类型不对会直接抛错；再核对地标（每个地标都要落在界外，输出里逐洞打印地标类型与坐标）；最后用物理核心自动求解每一洞（`packages/levels/src/solver.ts`）：
 
 - 每一杆的目标是洞杯，加上球在球道中线上投影之后的最多两个拐点；狗腿洞靠拐点把球一层一层带到下一段球道。木杆与铁杆都会试。
 - 每个目标先粗扫再细扫偏航与力度，只收停在球道、长草或果岭上的落点；球在果岭上时先搜能进洞的推杆。
