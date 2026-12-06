@@ -24,6 +24,8 @@ const VIEWPORTS = [
   { name: "desktop-1280x720", width: 1280, height: 720, touch: false },
   { name: "desktop-1920x1080", width: 1920, height: 1080, touch: false },
   { name: "phone-landscape-844x390", width: 844, height: 390, touch: true },
+  // 极矮横屏（高度 ≤ 340px）：刚上线的紧凑排布要在 CI 里盯住
+  { name: "phone-landscape-568x320", width: 568, height: 320, touch: true },
   { name: "phone-portrait-390x844", width: 390, height: 844, touch: true },
 ] as const;
 
@@ -281,6 +283,27 @@ function audit(page: Page, viewport: string, state: string): Promise<string[]> {
 
       if (state === "pause") {
         inViewport(q('[data-slot="items-section"]'), "道具区");
+        // 画质控件：自动 / 高 / 中 / 低
+        //   · 四个选项都要在视口里，触控目标不小于 44px；
+        //   · 控件整体不能超出面板（面板本身不能滚动）。
+        const segRect = inViewport(q('[data-slot="segmented"]'), "画质控件");
+        const options = qa('[data-slot="segmented-option"]');
+        if (options.length !== 4) found.push(`${tag}: 画质选项应有 4 个，实际 ${options.length}`);
+        options.forEach((el, i) => {
+          inViewport(el, `画质选项 ${i}`);
+          touchTarget(el, `画质选项 ${i}`);
+        });
+        if (segRect && panel) {
+          const pr = rectOf(panel);
+          if (
+            segRect.left < pr.left - 1 ||
+            segRect.right > pr.right + 1 ||
+            segRect.top < pr.top - 1 ||
+            segRect.bottom > pr.bottom + 1
+          ) {
+            found.push(`${tag}: 画质控件超出面板`);
+          }
+        }
       }
 
       if (state === "regionSelect") {

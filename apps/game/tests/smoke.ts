@@ -78,6 +78,14 @@ expect(menuAnimals.total > 0, "第 1 洞应该已经生成了动物");
 const menuDecor = await page.evaluate(() => window.SunnyGolf.Game._debug.decor.visible());
 expect(menuDecor === false, "开始界面不应显示点缀物");
 
+/* ---------- 菜单状态：地标与环境粒子不显示 ---------- */
+const menuScenery = await page.evaluate(() => {
+  const d = window.SunnyGolf.Game._debug;
+  return { landmarks: d.landmarks.visible(), particles: d.particles.visible() };
+});
+expect(menuScenery.landmarks === false, "开始界面不应显示地标");
+expect(menuScenery.particles === false, "开始界面不应显示环境粒子");
+
 /* ---------- 菜单状态：道具栏、能量格与超级击球按钮都不出现 ---------- */
 const menuGear = await page.evaluate(() => {
   const bar = document.querySelector('[data-slot="item-bar"]');
@@ -181,6 +189,54 @@ expect(hud.clubs === 3, "球杆按钮应为 3 个");
 expect(hud.checked === 1, "应只有一个选中的球杆");
 expect(hud.toastOn === "true" && (hud.toast ?? "").includes("第 1 洞"), "开局提示 " + hud.toast);
 expect(hud.hintOn === "true", "操作提示应显示");
+
+/* ---------- 对局中：地标与环境粒子显示 ---------- */
+const playScenery = await page.evaluate(() => {
+  const d = window.SunnyGolf.Game._debug;
+  return {
+    landmarks: d.landmarks.visible(),
+    particles: d.particles.visible(),
+    count: d.particles.count(),
+  };
+});
+expect(playScenery.landmarks === true, "对局中应显示地标");
+expect(playScenery.particles === true, "对局中应显示环境粒子");
+expect(playScenery.count > 0, "对局中应有环境粒子，实际 " + playScenery.count);
+
+/* ---------- 画质档位：公开 API 切换，不写设置 ---------- */
+const quality = await page.evaluate(() => {
+  const Q = window.SunnyGolf.Quality;
+  const key = "sunny-golf-3d.settings.v1";
+  const before = window.localStorage.getItem(key);
+  Q.setTier("high");
+  const high = {
+    post: Q.step.post,
+    scale: Q.step.scale,
+    fx: Q.fx,
+    shadows: Q.shadows,
+    tier: Q.tier,
+  };
+  Q.setTier("medium");
+  const medium = { post: Q.step.post, scale: Q.step.scale, shadows: Q.shadows, tier: Q.tier };
+  Q.setTier("low");
+  const low = { post: Q.step.post, scale: Q.step.scale, shadows: Q.shadows, tier: Q.tier };
+  Q.setTier("auto");
+  const after = window.localStorage.getItem(key);
+  return { before: before, after: after, high: high, medium: medium, low: low };
+});
+expect(
+  quality.high.post === "bloom" && quality.high.scale === 1 && quality.high.shadows === true,
+  "高画质应是泛光 + 实时阴影，实际 " + JSON.stringify(quality.high),
+);
+expect(
+  quality.medium.post === "grade" && quality.medium.shadows === false,
+  "中画质应是调色、不开实时阴影，实际 " + JSON.stringify(quality.medium),
+);
+expect(
+  quality.low.post === "off" && quality.low.scale === 0.75 && quality.low.shadows === false,
+  "低画质应是直出 ×0.75，实际 " + JSON.stringify(quality.low),
+);
+expect(quality.before === quality.after, "画质的公开 API 不应写设置");
 
 /* ---------- 风标：第 1 洞无风 ---------- */
 const windHole1 = await page.evaluate(() => {
@@ -309,6 +365,48 @@ expect(
   (switches.checked ?? []).join(",") === "true,true,true,true",
   "默认四个开关都应打开，实际 " + JSON.stringify(switches.checked),
 );
+/* ---------- 暂停面板里的画质控件 ---------- */
+const qualityOptions = await page.evaluate(() => {
+  const panel = document.querySelector(
+    '[data-slot="screen"][data-open="true"] [data-slot="panel"]',
+  );
+  const list = Array.from(panel?.querySelectorAll('[data-slot="segmented-option"]') ?? []);
+  return {
+    count: list.length,
+    values: list.map((el) => el.getAttribute("data-value")),
+    checked: list.map((el) => el.getAttribute("aria-checked")),
+  };
+});
+expect(qualityOptions.count === 4, "暂停面板应有 4 个画质选项，实际 " + qualityOptions.count);
+expect(
+  (qualityOptions.values ?? []).join(",") === "auto,high,medium,low",
+  "画质选项应是自动 / 高 / 中 / 低，实际 " + JSON.stringify(qualityOptions.values),
+);
+expect(
+  (qualityOptions.checked ?? []).join(",") === "true,false,false,false",
+  "默认应选中自动，实际 " + JSON.stringify(qualityOptions.checked),
+);
+await page.locator('[data-slot="segmented-option"][data-value="high"]').click();
+const afterHigh = await page.evaluate(() => ({
+  tier: window.SunnyGolf.Quality.tier,
+  post: window.SunnyGolf.Quality.step.post,
+  shadows: window.SunnyGolf.Quality.shadows,
+  saved: window.localStorage.getItem("sunny-golf-3d.settings.v1"),
+}));
+expect(afterHigh.tier === "high", "点「高」后档位应是 high，实际 " + afterHigh.tier);
+expect(afterHigh.post === "bloom", "点「高」后后期应是泛光，实际 " + afterHigh.post);
+expect(afterHigh.shadows === true, "点「高」后应开实时阴影");
+expect(
+  (afterHigh.saved ?? "").includes('"quality":"high"'),
+  "画质档位应写进设置，实际 " + afterHigh.saved,
+);
+// 改回自动，别影响后面的用例
+await page.locator('[data-slot="segmented-option"][data-value="auto"]').click();
+expect(
+  (await page.evaluate(() => window.SunnyGolf.Quality.tier)) === "auto",
+  "改回自动后档位应是 auto",
+);
+
 const vibrationSwitch = page.locator('[role="switch"][aria-label="振动"]');
 await vibrationSwitch.click();
 expect((await vibrationSwitch.getAttribute("aria-checked")) === "false", "点振动开关后应关闭");

@@ -42,6 +42,9 @@ const REQUIRED: Array<{ window: string; key: string }> = [
   { window: "aim", key: "apps/game/src/game.ts::update" },
   { window: "charge", key: "apps/game/src/game.ts::update" },
   { window: "flight", key: "packages/core/src/physics.ts::integrate" },
+  // P1-C：环境粒子与地标动画也必须在稳态帧里被采到（它们每帧都在跑）
+  { window: "aim", key: "apps/game/src/course/particles.ts::update" },
+  { window: "aim", key: "apps/game/src/course/landmarks.ts::update" },
 ];
 const BUNDLE = join(import.meta.dir, "..", "dist-hot", "index.html");
 const verbose = process.argv.includes("--verbose");
