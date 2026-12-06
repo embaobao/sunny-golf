@@ -10,6 +10,7 @@ export * from "./kbd";
 export * from "./panel";
 export * from "./progress";
 export * from "./screen";
+export * from "./segmented";
 export * from "./slider";
 export * from "./store";
 export * from "./switch";
