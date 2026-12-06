@@ -511,6 +511,8 @@ function buildTreeShadows(course: GameCourse, group: THREE.Group, own: Owned, th
   mesh.instanceMatrix.needsUpdate = true;
   mesh.frustumCulled = false;
   mesh.renderOrder = 2;
+  // 换洞重建时按当前状态套用：实时阴影开着就要隐藏假树影
+  mesh.visible = treeShadowsVisible;
   group.add(mesh);
   own.geo.push(geo);
   own.inst.push(mesh);
@@ -519,10 +521,18 @@ function buildTreeShadows(course: GameCourse, group: THREE.Group, own: Owned, th
 
 /** 当前球洞的假树影网格：实时阴影开启时隐藏（两者重叠会发黑） */
 let treeShadowMesh: THREE.InstancedMesh | null = null;
+/** 假树影应该显示还是隐藏：换洞重建时按它套用 */
+let treeShadowsVisible = true;
 
 /** 显示 / 隐藏假树影 */
 export function setTreeShadowsVisible(on: boolean): void {
+  treeShadowsVisible = on;
   if (treeShadowMesh) treeShadowMesh.visible = on;
+}
+
+/** 假树影当前是否真的显示（自动化测试用） */
+export function treeShadowShown(): boolean {
+  return treeShadowMesh ? treeShadowMesh.visible : false;
 }
 
 /** 出界桩：沿可打区域边界排列的白色小木桩 */

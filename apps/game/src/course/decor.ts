@@ -220,6 +220,9 @@ export function buildDecor(
   own.geo.push(grassGeo, stemGeo, headGeo, bushGeo);
   own.mat.push(grassMat, stemMat, headMat, bushMat);
   own.inst.push(grassMesh, stemMesh, headMesh, bushMesh);
+
+  // 换洞重建时按当前画质预算套用（低画质只留稀疏的一部分）
+  setBudget(budget);
 }
 
 /**
@@ -259,5 +262,16 @@ export const Decor = {
   /** 当前是否显示（菜单状态应为 false） */
   get visible(): boolean {
     return group ? group.visible : false;
+  },
+  /** 当前实际应用的密度：实例数 / 满配实例数的最小值（自动化测试用） */
+  get density(): number {
+    let min = 1;
+    for (const key of Object.keys(meshes)) {
+      const mesh = meshes[key];
+      if (!mesh || placed[key] <= 0) continue;
+      const ratio = mesh.count / placed[key];
+      if (ratio < min) min = ratio;
+    }
+    return min;
   },
 };

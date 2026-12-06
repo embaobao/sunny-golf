@@ -2493,6 +2493,11 @@ export const Game = (() => {
         visible: () => Particles.visible,
         count: () => Particles.count,
       },
+      /** 假树影与点缀物密度的调试钩子（仅供自动化测试） */
+      scenery: {
+        treeShadowShown: () => CourseBuilder.treeShadowShown(),
+        decorDensity: () => Decor.density,
+      },
       /** 小动物的调试钩子（仅供自动化测试） */
       animals: {
         counts: () => Animals.counts,

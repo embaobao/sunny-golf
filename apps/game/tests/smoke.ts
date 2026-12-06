@@ -238,6 +238,47 @@ expect(
 );
 expect(quality.before === quality.after, "画质的公开 API 不应写设置");
 
+/* ---------- 换洞后全局状态要重新套用：假树影（高档位）与点缀物密度（低档位） ---------- */
+const rebuild = await page.evaluate(async () => {
+  const G = window.SunnyGolf;
+  const d = G.Game._debug;
+  const frames = (): Promise<boolean> =>
+    new Promise((resolve) =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))),
+      ),
+    );
+  // 高档位：实时阴影开着，假树影必须隐藏；换洞之后仍然要隐藏
+  G.Quality.setTier("high");
+  await frames();
+  const highBefore = d.scenery.treeShadowShown();
+  d.loadHole(1);
+  await frames();
+  const highAfter = d.scenery.treeShadowShown();
+  // 低档位：点缀物密度 0.5；换洞之后仍然是 0.5
+  G.Quality.setTier("low");
+  await frames();
+  const lowBefore = d.scenery.decorDensity();
+  d.loadHole(2);
+  await frames();
+  const lowAfter = d.scenery.decorDensity();
+  // 复原：回到自动档与第 1 洞
+  G.Quality.setTier("auto");
+  d.loadHole(0);
+  d.beginTurn();
+  await frames();
+  return {
+    highBefore: highBefore,
+    highAfter: highAfter,
+    lowBefore: lowBefore,
+    lowAfter: lowAfter,
+  };
+});
+expect(rebuild.highBefore === false, "高档位下假树影应隐藏，实际 " + rebuild.highBefore);
+expect(rebuild.highAfter === false, "高档位换洞后假树影仍应隐藏，实际 " + rebuild.highAfter);
+expect(rebuild.lowBefore === 0.5, "低档位下点缀物密度应是 0.5，实际 " + rebuild.lowBefore);
+expect(rebuild.lowAfter === 0.5, "低档位换洞后点缀物密度仍应是 0.5，实际 " + rebuild.lowAfter);
+
 /* ---------- 风标：第 1 洞无风 ---------- */
 const windHole1 = await page.evaluate(() => {
   const pill = document.querySelector('[data-slot="wind-pill"]');

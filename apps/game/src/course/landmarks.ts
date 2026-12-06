@@ -255,10 +255,10 @@ function lookoutParts(wood: number): Part[] {
 
 let group: THREE.Group | null = null;
 let playing = false;
-/** 风车叶片：每帧只改旋转 */
-let blades: THREE.Object3D | null = null;
+/** 风车叶片：每帧只改旋转（一洞可能有多个地标，所以用数组） */
+let blades: THREE.Object3D[] = [];
 /** 灯塔 / 石灯笼的发光材质 */
-let lampMat: THREE.MeshLambertMaterial | null = null;
+let lampMats: THREE.MeshLambertMaterial[] = [];
 
 /** 按类型造一个地标 */
 function buildOne(type: LandmarkType, wood: number, parent: THREE.Group, own: Owned): void {
@@ -303,7 +303,7 @@ function buildOne(type: LandmarkType, wood: number, parent: THREE.Group, own: Ow
     parent.add(bladeMesh);
     own.geo.push(bladeGeo);
     own.mat.push(bladeMat);
-    blades = bladeMesh;
+    blades.push(bladeMesh);
   }
 
   if (lampPart) {
@@ -317,7 +317,7 @@ function buildOne(type: LandmarkType, wood: number, parent: THREE.Group, own: Ow
     parent.add(lampMesh);
     own.geo.push(lampGeo);
     own.mat.push(glow);
-    lampMat = glow;
+    lampMats.push(glow);
   }
 }
 
@@ -359,8 +359,9 @@ export function setPlaying(on: boolean): void {
 /** 每帧推进：风车叶片转动、灯室发光。零分配。 */
 export function update(dt: number, time: number): void {
   if (!playing) return;
-  if (blades) blades.rotation.z += dt * 0.7;
-  if (lampMat) lampMat.emissiveIntensity = 0.85 + 0.15 * Math.sin(time * 2.2);
+  for (let i = 0; i < blades.length; i++) blades[i].rotation.z += dt * 0.7;
+  const glow = 0.85 + 0.15 * Math.sin(time * 2.2);
+  for (let i = 0; i < lampMats.length; i++) lampMats[i].emissiveIntensity = glow;
 }
 
 /** 释放本洞的地标 */
@@ -369,8 +370,8 @@ export function dispose(): void {
     if (group.parent) group.parent.remove(group);
     group = null;
   }
-  blades = null;
-  lampMat = null;
+  blades = [];
+  lampMats = [];
 }
 
 /** 对外接口 */
