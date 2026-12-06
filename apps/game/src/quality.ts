@@ -1,4 +1,6 @@
 import { Confetti } from "./confetti";
+import { Decor } from "./course/decor";
+import { Particles } from "./course/particles";
 import { Effects } from "./effects";
 import { Perf } from "./perf";
 import {
@@ -11,6 +13,8 @@ import {
   type QualityEnv,
   type QualityOverrides,
   type QualityStep,
+  type QualityTier,
+  TIER_STEPS,
 } from "./perf-core";
 import { SceneManager } from "./scene";
 import { SpeedLines } from "./speed-lines";
@@ -38,6 +42,7 @@ export function detectEnv(): QualityEnv {
 
 export const Quality = (() => {
   let step: QualityStep = QUALITY_LADDER[2];
+  let tier: QualityTier = "auto";
   let auto: AutoQuality | null = null;
   let overrides: QualityOverrides = { auto: false, fps: false };
 
@@ -49,6 +54,10 @@ export const Quality = (() => {
     SpeedLines.setBudget(step.fx);
     Confetti.setBudget(step.fx);
     Wind.setBudget(step.fx);
+    // 点缀物（草丛、花、灌木）：低画质档位只留稀疏的一部分
+    Decor.setBudget(step.decor);
+    // 环境粒子：数量乘特效预算
+    Particles.setBudget(step.fx);
   }
 
   function describe(target: QualityStep): string {
@@ -57,18 +66,45 @@ export const Quality = (() => {
     return post + " · 分辨率 " + Math.round(target.scale * 100) + "%";
   }
 
-  function init(): void {
+  /**
+   * 初始化。preferred 是设置里选的画质档位（自动 / 高 / 中 / 低）。
+   * 地址栏的 ?post= ?scale= ?auto= ?fps= 仍然优先于设置里的档位。
+   */
+  function init(preferred: QualityTier = "auto"): void {
     overrides = parseOverrides(window.location.search);
     if (overrides.post !== undefined || overrides.scale !== undefined) {
       // 地址栏覆盖：沿用档位链里对应的特效预算
       step = findStep(overrides.post ?? "off", overrides.scale ?? 1);
+      tier = "auto";
+    } else if (preferred !== "auto") {
+      // 设置里选了固定档位
+      tier = preferred;
+      step = TIER_STEPS[preferred];
     } else {
+      tier = "auto";
       const level = initialLevel(detectEnv());
       step = QUALITY_LADDER[level];
       if (overrides.auto) auto = createAutoQuality(level);
     }
     apply();
     Perf.init(overrides.fps);
+  }
+
+  /**
+   * 切换画质档位（公开 API）。
+   * 不写设置：设置由暂停面板调用时另存，截图脚本只调这里，不落盘。
+   */
+  function setTier(next: QualityTier): void {
+    tier = next;
+    auto = null;
+    if (next === "auto") {
+      const level = initialLevel(detectEnv());
+      step = QUALITY_LADDER[level];
+      if (overrides.auto) auto = createAutoQuality(level);
+    } else {
+      step = TIER_STEPS[next];
+    }
+    apply();
   }
 
   /** 每帧调用：记录帧时间；发生降档时返回 true */
@@ -86,6 +122,16 @@ export const Quality = (() => {
     init: init,
     frame: frame,
     describe: describe,
+    /** 切换画质档位（不写设置） */
+    setTier: setTier,
+    /** 当前档位（自动 / 高 / 中 / 低） */
+    get tier(): QualityTier {
+      return tier;
+    },
+    /** 当前档位是否开实时阴影（只在对局中生效） */
+    get shadows(): boolean {
+      return step.shadows;
+    },
     get step(): QualityStep {
       return step;
     },

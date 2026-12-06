@@ -217,6 +217,7 @@ export function buildVegetation(
     trunkMesh.instanceMatrix.needsUpdate = true;
     trunkMesh.frustumCulled = false;
     group.add(trunkMesh);
+    trunkMesh.castShadow = true;
     own.geo.push(trunkGeo);
     own.mat.push(trunkMat);
     own.inst.push(trunkMesh);
@@ -261,6 +262,7 @@ export function buildVegetation(
     if (coneMesh.instanceColor) coneMesh.instanceColor.needsUpdate = true;
     coneMesh.frustumCulled = false;
     group.add(coneMesh);
+    coneMesh.castShadow = true;
     own.geo.push(coneGeo);
     own.inst.push(coneMesh);
   }
@@ -285,6 +287,7 @@ export function buildVegetation(
     capMesh.instanceMatrix.needsUpdate = true;
     capMesh.frustumCulled = false;
     group.add(capMesh);
+    capMesh.castShadow = true;
     own.geo.push(capGeo);
     own.mat.push(capMat);
     own.inst.push(capMesh);
@@ -336,6 +339,7 @@ export function buildVegetation(
     if (blobMesh.instanceColor) blobMesh.instanceColor.needsUpdate = true;
     blobMesh.frustumCulled = false;
     group.add(blobMesh);
+    blobMesh.castShadow = true;
     own.geo.push(blobGeo);
     own.inst.push(blobMesh);
   }
@@ -356,6 +360,7 @@ export function buildVegetation(
     mesh.instanceMatrix.needsUpdate = true;
     mesh.frustumCulled = false;
     group.add(mesh);
+    mesh.castShadow = true;
     own.geo.push(geo);
     own.mat.push(mat);
     own.inst.push(mesh);
@@ -377,6 +382,7 @@ export function buildVegetation(
     mesh.instanceMatrix.needsUpdate = true;
     mesh.frustumCulled = false;
     group.add(mesh);
+    mesh.castShadow = true;
     own.geo.push(geo);
     own.mat.push(mat);
     own.inst.push(mesh);
@@ -416,6 +422,7 @@ export function buildVegetation(
     mesh.instanceMatrix.needsUpdate = true;
     mesh.frustumCulled = false;
     group.add(mesh);
+    mesh.castShadow = true;
     own.geo.push(geo);
     own.mat.push(mat);
     own.inst.push(mesh);

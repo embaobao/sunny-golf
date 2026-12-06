@@ -14,14 +14,18 @@ export interface QualityStep {
   readonly scale: number;
   /** 特效预算（0..1）：粒子数量、速度线条数、风粒子数、彩带片数都乘它 */
   readonly fx: number;
+  /** 实时阴影：只有「高」档开，且只在对局中开（菜单永远关） */
+  readonly shadows: boolean;
+  /** 点缀物密度（0..1）：草丛、花与灌木的实例数乘它 */
+  readonly decor: number;
 }
 
 export const QUALITY_LADDER: readonly QualityStep[] = [
-  { post: "bloom", scale: 1, fx: 1 },
-  { post: "grade", scale: 1, fx: 1 },
-  { post: "off", scale: 1, fx: 0.8 },
-  { post: "off", scale: 0.75, fx: 0.6 },
-  { post: "off", scale: 0.5, fx: 0.4 },
+  { post: "bloom", scale: 1, fx: 1, shadows: false, decor: 1 },
+  { post: "grade", scale: 1, fx: 1, shadows: false, decor: 1 },
+  { post: "off", scale: 1, fx: 0.8, shadows: false, decor: 1 },
+  { post: "off", scale: 0.75, fx: 0.6, shadows: false, decor: 1 },
+  { post: "off", scale: 0.5, fx: 0.4, shadows: false, decor: 1 },
 ];
 
 /**
@@ -38,9 +42,46 @@ export function findStep(post: PostMode, scale: number): QualityStep {
   }
   const base = fallback ?? QUALITY_LADDER[0];
   const s = scale > 0 ? (scale < 1 ? scale : 1) : 1;
-  return { post: post, scale: scale, fx: base.fx * s };
+  return { post: post, scale: scale, fx: base.fx * s, shadows: base.shadows, decor: base.decor };
 }
 
+/* =========================================================
+ * 画质档位：设置里选的「自动 / 高 / 中 / 低」
+ *   · 自动：沿用上面的降档链（QUALITY_LADDER + createAutoQuality）
+ *   · 高：   泛光 + 实时阴影（只在对局中）+ 满配点缀与粒子
+ *   · 中：   调色 + 标准点缀
+ *   · 低：   直出 ×0.75 + 稀疏点缀
+ *   地址栏的 ?post= ?scale= ?auto= ?fps= 仍然优先于设置里的档位。
+ * ========================================================= */
+
+/** 画质档位 */
+export type QualityTier = "auto" | "high" | "medium" | "low";
+
+/** 全部档位（顺序与设置里的显示顺序一致） */
+export const QUALITY_TIERS: readonly QualityTier[] = ["auto", "high", "medium", "low"];
+
+/** 手动档位对应的渲染设置 */
+export const TIER_STEPS: Readonly<Record<Exclude<QualityTier, "auto">, QualityStep>> = {
+  high: { post: "bloom", scale: 1, fx: 1, shadows: true, decor: 1 },
+  medium: { post: "grade", scale: 1, fx: 1, shadows: false, decor: 1 },
+  low: { post: "off", scale: 0.75, fx: 0.6, shadows: false, decor: 0.5 },
+};
+
+/** 档位名（设置与界面用） */
+export const TIER_LABELS: Readonly<Record<QualityTier, string>> = {
+  auto: "自动",
+  high: "高",
+  medium: "中",
+  low: "低",
+};
+
+/** 解析档位名；不是已知档位时返回 null（设置里旧档没有这个字段时用默认值） */
+export function parseTier(value: unknown): QualityTier | null {
+  for (let i = 0; i < QUALITY_TIERS.length; i++) {
+    if (QUALITY_TIERS[i] === value) return QUALITY_TIERS[i];
+  }
+  return null;
+}
 export interface AutoQualityOptions {
   /** 慢帧阈值（毫秒）。22 ms ≈ 45 fps */
   slowMs?: number;

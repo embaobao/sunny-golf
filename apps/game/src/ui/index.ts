@@ -1,4 +1,5 @@
 import { clamp } from "@sunny-golf/core";
+import type { QualityTier } from "../perf-core";
 import { createApp } from "./app";
 import { bootDone, bootError, initBoot, setBootStatus } from "./boot";
 import { byId } from "./dom";
@@ -126,6 +127,11 @@ export const UIManager = (() => {
     store.setState({ previewWind: on });
   }
 
+  /** 画质档位 */
+  function setQualityTier(tier: QualityTier) {
+    store.setState({ quality: tier });
+  }
+
   /** 风向标（高频通道） */
   function setWind(data: WindPillData | null) {
     hot.publish("wind", data);
@@ -235,6 +241,7 @@ export const UIManager = (() => {
     setVibration,
     setShake,
     setPreviewWind,
+    setQualityTier,
     setWind,
     setCoins,
     setTotalStars,

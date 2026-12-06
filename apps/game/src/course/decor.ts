@@ -30,6 +30,16 @@ const color = new THREE.Color();
 /** 当前球场的点缀物 */
 let group: THREE.Group | null = null;
 let playing = false;
+/** 画质预算：点缀物密度（0..1） */
+let budget = 1;
+/** 每类点缀物的实例网格与实际放下的数量 */
+const meshes: Record<string, THREE.InstancedMesh | null> = {
+  grass: null,
+  stem: null,
+  head: null,
+  bush: null,
+};
+const placed: Record<string, number> = { grass: 0, stem: 0, head: 0, bush: 0 };
 
 /** 草丛：几片细长的叶子交叉在一起 */
 function buildGrass(): THREE.BufferGeometry {
@@ -173,6 +183,8 @@ export function buildDecor(
   grassMesh.frustumCulled = false;
   scatter(course, rng, grassMesh, GRASS_COUNT, 0.7, 1.5, new THREE.Color(D.grass), 0.05, false);
   container.add(grassMesh);
+  meshes.grass = grassMesh;
+  placed.grass = grassMesh.count;
 
   /* ---------- 花：茎与花心分开，花心才有颜色变化 ---------- */
   const stemGeo = buildStem();
@@ -180,6 +192,8 @@ export function buildDecor(
   const stemMesh = new THREE.InstancedMesh(stemGeo, stemMat, FLOWER_COUNT);
   stemMesh.frustumCulled = false;
   scatter(course, rng, stemMesh, FLOWER_COUNT, 0.8, 1.4, null, 0, false);
+  meshes.stem = stemMesh;
+  placed.stem = stemMesh.count;
 
   const headGeo = buildFlowerHead();
   const headMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
@@ -187,6 +201,8 @@ export function buildDecor(
   headMesh.frustumCulled = false;
   scatter(course, rng, headMesh, FLOWER_COUNT, 0.8, 1.4, new THREE.Color(D.flower), 0.08, false);
   container.add(stemMesh, headMesh);
+  meshes.head = headMesh;
+  placed.head = headMesh.count;
 
   /* ---------- 灌木 ---------- */
   const bushGeo = buildBush();
@@ -195,6 +211,8 @@ export function buildDecor(
   bushMesh.frustumCulled = false;
   scatter(course, rng, bushMesh, BUSH_COUNT, 0.8, 1.6, new THREE.Color(D.bush), 0.05, true);
   container.add(bushMesh);
+  meshes.bush = bushMesh;
+  placed.bush = bushMesh.count;
 
   parent.add(container);
   group = container;
@@ -202,6 +220,19 @@ export function buildDecor(
   own.geo.push(grassGeo, stemGeo, headGeo, bushGeo);
   own.mat.push(grassMat, stemMat, headMat, bushMat);
   own.inst.push(grassMesh, stemMesh, headMesh, bushMesh);
+}
+
+/**
+ * 画质预算：点缀物密度（0..1）。
+ * 低画质档位只留稀疏的一部分（实例数组的前若干个，位置仍是确定性的）。
+ */
+export function setBudget(density: number): void {
+  budget = density > 0 ? (density > 1 ? 1 : density) : 0.05;
+  for (const key of Object.keys(meshes)) {
+    const mesh = meshes[key];
+    if (!mesh) continue;
+    mesh.count = Math.max(1, Math.round(placed[key] * budget));
+  }
 }
 
 /** 只在对局状态显示；菜单状态必须完全隐藏 */
@@ -216,6 +247,7 @@ export function dispose(): void {
     if (group.parent) group.parent.remove(group);
     group = null;
   }
+  for (const key of Object.keys(meshes)) meshes[key] = null;
 }
 
 /** 对外接口 */
@@ -223,6 +255,7 @@ export const Decor = {
   build: buildDecor,
   dispose: dispose,
   setPlaying: setPlaying,
+  setBudget: setBudget,
   /** 当前是否显示（菜单状态应为 false） */
   get visible(): boolean {
     return group ? group.visible : false;

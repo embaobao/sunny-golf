@@ -17,12 +17,15 @@ const EMPTY: SummaryData = { rows: [], total: 0, parTotal: 0, diff: 0, bestText:
 /** 总结算面板：一轮巡回打完的总成绩 */
 export function createSummaryScreen(store: UIStore): HTMLElement {
   const title = createPanelTitle("summary-title", "");
+  // 极矮横屏：标题下边距收紧，否则面板要滚动才看得全
+  title.classList.add("tiny-landscape:mb-1");
   const relation = createPanelText("");
   // 矮横屏下收紧正文：行高与下边距都减小，给表格留出余量
   relation.classList.add(
     "short-landscape:mb-2",
     "short-landscape:text-[13.5px]",
     "short-landscape:leading-[1.4]",
+    "tiny-landscape:mb-1",
   );
   // 本轮的收获：星级合计、获得金币与当前连击
   const roundStars = h(
@@ -75,6 +78,8 @@ export function createSummaryScreen(store: UIStore): HTMLElement {
   screen.setPrimaryButton(again);
   screen.el.appendChild(
     createPanel({
+      // 极矮横屏（高度 ≤ 340px）：收紧面板内边距，否则放不下
+      className: "tiny-landscape:py-2",
       children: [
         createPanelKicker(holeCountText() + "巡回赛 · 完赛"),
         title,
@@ -83,7 +88,12 @@ export function createSummaryScreen(store: UIStore): HTMLElement {
         table.el,
         best,
         // 两个按钮并排：竖排会把面板撑高，矮屏上就要滚动才看得全
-        h("div", { class: "mt-4 flex gap-2.5 short-landscape:mt-2" }, again, back),
+        h(
+          "div",
+          { class: "mt-4 flex gap-2.5 short-landscape:mt-2 tiny-landscape:mt-1.5" },
+          again,
+          back,
+        ),
       ],
     }),
   );

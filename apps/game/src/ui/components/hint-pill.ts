@@ -8,7 +8,7 @@ export function createHintPill(store: UIStore): HTMLElement {
     "div",
     {
       class:
-        "glass max-w-full rounded-full px-[13px] py-1.5 text-[12.5px] font-bold whitespace-nowrap transition-[opacity,transform] duration-300 ease-out " +
+        "glass max-w-full truncate rounded-full px-[13px] py-1.5 text-[12.5px] font-bold whitespace-nowrap transition-[opacity,transform] duration-300 ease-out " +
         "landscape:[grid-area:hint] landscape:mb-1.5 landscape:justify-self-center data-[on=false]:translate-y-1.5 data-[on=false]:opacity-0 max-[350px]:text-[11.5px]",
       dataset: { slot: "hint", on: "false" },
     },

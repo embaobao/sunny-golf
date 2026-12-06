@@ -46,7 +46,7 @@ export function createHud(store: UIStore, hot: Hot): HTMLElement {
         "footer",
         {
           class:
-            "flex w-full flex-col items-center gap-2 landscape:grid landscape:grid-cols-[auto_1fr_auto] landscape:items-end landscape:gap-3 landscape:[grid-template-areas:'club_hint_power']",
+            "flex w-full flex-col items-center gap-2 landscape:grid landscape:grid-cols-[auto_minmax(0,1fr)_auto] landscape:items-end landscape:gap-3 landscape:[grid-template-areas:'club_hint_power']",
         },
         createHintPill(store),
         createPowerCard(hot),

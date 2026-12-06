@@ -11,6 +11,8 @@ import * as THREE from "three";
 import { Config } from "../config";
 import { Animals } from "./animals";
 import { buildDecor, Decor } from "./decor";
+import { buildLandmarks, Landmarks } from "./landmarks";
+import { buildParticles, Particles } from "./particles";
 import { createOwned, disposeOwned, type Owned } from "./resources";
 import { getTheme, type Theme } from "./themes";
 import { buildVegetation } from "./vegetation";
@@ -279,6 +281,8 @@ function buildTerrain(course: GameCourse, group: THREE.Group, own: Owned, theme:
 
   const mesh = new THREE.Mesh(geo, assets.terrainMat);
   mesh.name = "terrain";
+  // 实时阴影落在地面上（球仍用假阴影，不受影响）
+  mesh.receiveShadow = true;
   mesh.matrixAutoUpdate = false;
   group.add(mesh);
   own.geo.push(geo);
@@ -510,6 +514,15 @@ function buildTreeShadows(course: GameCourse, group: THREE.Group, own: Owned, th
   group.add(mesh);
   own.geo.push(geo);
   own.inst.push(mesh);
+  treeShadowMesh = mesh;
+}
+
+/** 当前球洞的假树影网格：实时阴影开启时隐藏（两者重叠会发黑） */
+let treeShadowMesh: THREE.InstancedMesh | null = null;
+
+/** 显示 / 隐藏假树影 */
+export function setTreeShadowsVisible(on: boolean): void {
+  if (treeShadowMesh) treeShadowMesh.visible = on;
 }
 
 /** 出界桩：沿可打区域边界排列的白色小木桩 */
@@ -567,7 +580,7 @@ function buildStakes(course: GameCourse, group: THREE.Group, own: Owned): void {
 /* =========================================================
  * 对外接口
  * ========================================================= */
-export function build(def: HoleDef, index: number): GameCourse {
+export function build(def: HoleDef, index: number, packId = ""): GameCourse {
   ensureShared();
   const theme = getTheme(def.theme);
   const course = createModel(def, index) as GameCourse;
@@ -585,6 +598,17 @@ export function build(def: HoleDef, index: number): GameCourse {
   buildStakes(course, group, own);
   // 点缀物：草丛、花与灌木，只落在长草与出界区
   buildDecor(course, theme, group, own);
+  // 地标：风车、灯塔、石灯笼、桥、木屋与观景台，全部在界外
+  buildLandmarks(course, packId, theme, group, own);
+  // 环境粒子：按主题分配，数量乘画质预算
+  buildParticles(theme, def.seed, group, own);
+
+  // 每帧更新：旗面与水面（buildCupAndFlag 里接的）+ 地标动画
+  const baseUpdate = course.update;
+  course.update = (dt: number, time: number): void => {
+    baseUpdate(dt, time);
+    Landmarks.update(dt, time);
+  };
 
   course.group = group;
   course.theme = theme;
@@ -593,7 +617,10 @@ export function build(def: HoleDef, index: number): GameCourse {
   course.dispose = (): void => {
     disposeOwned(own);
     Decor.dispose();
+    Landmarks.dispose();
+    Particles.dispose();
     Animals.dispose();
+    treeShadowMesh = null;
   };
   return course;
 }

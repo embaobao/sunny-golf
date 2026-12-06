@@ -1,6 +1,7 @@
 import { AudioManager } from "./audio";
 import { CameraController } from "./camera";
 import { Haptics } from "./haptics";
+import { parseTier, type QualityTier } from "./perf-core";
 import { UIManager } from "./ui";
 
 /* =========================================================
@@ -19,6 +20,8 @@ export interface GameSettings {
   shake: boolean;
   /** 瞄准预览是否计入风 */
   previewWind: boolean;
+  /** 画质档位：自动 / 高 / 中 / 低 */
+  quality: QualityTier;
 }
 
 /** localStorage 里的键 */
@@ -30,6 +33,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   vibration: true,
   shake: true,
   previewWind: true,
+  quality: "auto",
 };
 
 /** 读取设置；没有记录或记录损坏时返回默认值 */
@@ -45,6 +49,8 @@ export function loadSettings(): GameSettings {
       shake: typeof parsed.shake === "boolean" ? parsed.shake : DEFAULT_SETTINGS.shake,
       previewWind:
         typeof parsed.previewWind === "boolean" ? parsed.previewWind : DEFAULT_SETTINGS.previewWind,
+      // 旧档没有这个字段：用默认值（自动）
+      quality: parseTier(parsed.quality) ?? DEFAULT_SETTINGS.quality,
     };
   } catch {
     /* 隐私模式等场景下 localStorage 不可用，用默认值 */

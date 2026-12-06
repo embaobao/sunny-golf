@@ -1,4 +1,5 @@
 import type { HoleReward, ItemId } from "@sunny-golf/core";
+import type { QualityTier } from "../perf-core";
 
 export type ScreenName =
   | "start"
@@ -25,6 +26,8 @@ export interface UIHandlers {
   onToggleVibration(): void;
   onToggleShake(): void;
   onTogglePreviewWind(): void;
+  /** 切换画质档位（自动 / 高 / 中 / 低） */
+  onSetQuality(tier: QualityTier): void;
   onClub(id: string): void;
   /** 超级击球：待发 / 取消 */
   onToggleSuper(): void;

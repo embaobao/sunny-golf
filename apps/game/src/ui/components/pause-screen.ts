@@ -6,10 +6,12 @@ import {
   createPanelKicker,
   createPanelTitle,
   createScreen,
+  createSegmented,
   createSwitch,
   h,
   icon,
 } from "@sunny-golf/ui";
+import type { QualityTier } from "../../perf-core";
 import type { UIStore } from "../store";
 
 /** 设置区的一行：左边是标题，右边是开关；note 是开关下方的补充说明 */
@@ -212,19 +214,50 @@ export function createPauseScreen(store: UIStore): HTMLElement {
   });
   const vibrationNote = h(
     "p",
-    { class: "text-[12px] font-semibold text-ink-soft" },
+    { class: "text-[12px] font-semibold text-ink-soft tiny-landscape:hidden" },
     "此设备不支持",
   );
   vibrationNote.hidden = true;
 
+  /* ---------- 画质：自动 / 高 / 中 / 低 ---------- */
+  const quality = createSegmented({
+    options: [
+      { value: "auto", label: "自动" },
+      { value: "high", label: "高" },
+      { value: "medium", label: "中" },
+      { value: "low", label: "低" },
+    ],
+    value: "auto",
+    label: "画质",
+    onChange: (value) => {
+      store.getState().handlers?.onSetQuality(value as QualityTier);
+    },
+  });
+
   const settings = h(
     "div",
     { class: "flex min-w-[150px] flex-col" },
-    h("p", { class: "mb-1 text-[12px] font-extrabold tracking-[.14em] text-ink-soft" }, "设置"),
-    settingRow("音效", sound.el),
-    settingRow("振动", vibration.el, vibrationNote),
-    settingRow("镜头震动", shake.el),
-    settingRow("预览含风", previewWind.el),
+    // 「设置」标题与画质控件同一行：暂停面板本来就满，能省一行是一行
+    h(
+      "div",
+      { class: "mb-1 flex items-center justify-between gap-2 tiny-landscape:mb-0.5" },
+      h("p", { class: "text-[12px] font-extrabold tracking-[.14em] text-ink-soft" }, "设置"),
+      h(
+        "div",
+        { class: "flex items-center gap-1.5" },
+        h("span", { class: "text-[12px] font-extrabold text-ink-soft" }, "画质"),
+        quality.el,
+      ),
+    ),
+    // 四个开关排成两列：两列比一列省一行的高度
+    h(
+      "div",
+      { class: "grid grid-cols-2 gap-x-2" },
+      settingRow("音效", sound.el),
+      settingRow("振动", vibration.el, vibrationNote),
+      settingRow("镜头震动", shake.el),
+      settingRow("预览含风", previewWind.el),
+    ),
   );
 
   // 开关状态跟着设置走：静音时音效开关是关的，设备不支持振动时振动开关禁用
@@ -243,6 +276,10 @@ export function createPauseScreen(store: UIStore): HTMLElement {
   store.watch(
     (s) => s.previewWind,
     (on) => previewWind.setChecked(on),
+  );
+  store.watch(
+    (s) => s.quality,
+    (tier) => quality.setValue(tier),
   );
   store.watch(
     (s) => s.vibrationSupported,
@@ -283,7 +320,8 @@ export function createPauseScreen(store: UIStore): HTMLElement {
     h("div", { class: "flex flex-col" }, settings, createItemsSection(store)),
   );
 
-  screen.el.appendChild(createPanel({ children: [body] }));
+  // 极矮横屏（高度 ≤ 340px）：收紧面板内边距，否则放不下
+  screen.el.appendChild(createPanel({ className: "tiny-landscape:py-2", children: [body] }));
   store.watch(
     (s) => s.screens.pause,
     (open) => screen.setOpen(open),

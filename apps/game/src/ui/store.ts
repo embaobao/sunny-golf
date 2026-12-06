@@ -1,6 +1,7 @@
 import { CLUBS } from "@sunny-golf/core";
 import { createStore, type Store } from "@sunny-golf/ui";
 import { Haptics } from "../haptics";
+import type { QualityTier } from "../perf-core";
 import type {
   HolePanelData,
   RegionCardData,
@@ -42,6 +43,8 @@ export interface UIState {
   previewWind: boolean;
   /** 设备是否支持振动（与玩家的设置无关） */
   vibrationSupported: boolean;
+  /** 画质档位：自动 / 高 / 中 / 低 */
+  quality: QualityTier;
   /** 档案里的金币总数 */
   coins: number;
   /** 档案里的累计星数 */
@@ -95,6 +98,7 @@ export function createUIStore(): UIStore {
     shake: true,
     previewWind: true,
     vibrationSupported: Haptics.supported,
+    quality: "auto",
     coins: 0,
     totalStars: 0,
     energy: 0,

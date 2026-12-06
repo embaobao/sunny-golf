@@ -57,6 +57,8 @@ export const SceneManager = (() => {
   let fog!: THREE.Fog;
   let center!: THREE.Vector3; // 延迟到 init() 中创建
   let pixelRatioScale = 1;
+  /** 实时阴影是否开着（关的时候阴影强度为 0） */
+  let shadowsOn = false;
   let cloudMatrix!: THREE.Matrix4;
   let worldMatrix!: THREE.Matrix4;
   let dummy!: THREE.Object3D;
@@ -101,6 +103,28 @@ export const SceneManager = (() => {
     sun = new THREE.DirectionalLight(0xfff2d2, 1.6);
     sun.position.copy(sunDir).multiplyScalar(100);
     scene.add(hemi, sun);
+
+    // 实时阴影：阴影贴图始终开着，关的时候把强度调成 0。
+    // 这样开关不会重编译着色器——shadow.intensity 每帧上传，不用改 defines。
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = -58;
+    sun.shadow.camera.right = 58;
+    sun.shadow.camera.top = 58;
+    sun.shadow.camera.bottom = -58;
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 300;
+    // 改了正交相机的边界要重算投影矩阵，否则还是默认的 ±5 米
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.bias = -0.0008;
+    sun.shadow.normalBias = 0.05;
+    sun.shadow.intensity = 0;
+    scene.add(sun.target);
+    // 首帧渲一次阴影贴图：提前编译阴影深度材质，开局不会卡一下
+    renderer.shadowMap.needsUpdate = true;
 
     buildSky();
     buildGround();
@@ -372,6 +396,17 @@ export const SceneManager = (() => {
     resize();
   }
 
+  /**
+   * 实时阴影开关：关的时候把阴影强度调成 0，
+   * 不改 shadowMap.enabled，就不会重编译着色器。
+   */
+  function setShadows(on: boolean): void {
+    shadowsOn = on;
+    sun.shadow.intensity = on ? 1 : 0;
+    renderer.shadowMap.autoUpdate = on;
+    if (on) renderer.shadowMap.needsUpdate = true;
+  }
+
   /** 把随时间累积的量复位（渲染基线用） */
   function resetMotion(): void {
     for (let i = 0; i < clouds.length; i++) clouds[i].angle = clouds[i].angle0;
@@ -381,6 +416,11 @@ export const SceneManager = (() => {
   function update(dt: number): void {
     updateClouds(dt);
     sky.position.copy(camera.position);
+    // 实时阴影开着时，阴影相机跟着注视点走（太阳方向不变）
+    if (shadowsOn) {
+      sun.target.position.set(CameraController.lookX, 0, CameraController.lookZ);
+      sun.position.copy(sunDir).multiplyScalar(100).add(sun.target.position);
+    }
   }
 
   function render(): void {
@@ -401,6 +441,7 @@ export const SceneManager = (() => {
     setCourse: setCourse,
     setTheme: setTheme,
     setQuality: setQuality,
+    setShadows: setShadows,
     resetMotion: resetMotion,
     countDrawCalls: countDrawCalls,
     get scene(): THREE.Scene {

@@ -40,12 +40,15 @@ import { Animals } from "./course/animals";
 import { ANIMAL_LABEL, type AnimalKind } from "./course/animals-layout";
 import { Decor } from "./course/decor";
 import { CourseBuilder, type GameCourse } from "./course/index";
+import { Landmarks } from "./course/landmarks";
+import { Particles } from "./course/particles";
 import { type BurstOptions, Effects } from "./effects";
 import { hitStopDuration, slowmoTarget, traumaForHit } from "./feel-core";
 import { Haptics } from "./haptics";
 import { InputController } from "./input";
 import { Items } from "./items";
 import { Perf } from "./perf";
+import type { QualityTier } from "./perf-core";
 import { getProfile, loadProfile, saveProfile } from "./profile";
 import { Quality } from "./quality";
 import { nextRegion, REGION_COUNT, REGIONS, type RegionDef, regionAt, regionById } from "./regions";
@@ -230,6 +233,7 @@ export const Game = (() => {
     tickTier: 0,
   };
   let settings!: GameSettings; // 玩家设置：启动时读取，之后每次切换立即保存
+  let shadowsOn = false; // 实时阴影当前是否开着
   let ballPos!: THREE.Vector3;
   let holePos!: THREE.Vector3;
   let rollAxis!: THREE.Vector3; // 延迟到 init() 中创建
@@ -557,7 +561,9 @@ export const Game = (() => {
     ClubModel.setClub(clubId);
     // 小动物被惊扰时由这里发金币与音效
     Animals.setHandler(onAnimalStartle);
-    Quality.init(); // 画质档位：读取设备能力与地址栏参数，初始化渲染管线
+    // 设置先读：画质档位从设置里取（地址栏覆盖仍然优先）
+    settings = loadSettings();
+    Quality.init(settings.quality); // 画质档位：读取设备能力与地址栏参数，初始化渲染管线
 
     UIManager.bind({
       onStart: startGame,
@@ -581,6 +587,7 @@ export const Game = (() => {
       onToggleVibration: toggleVibration,
       onToggleShake: toggleShake,
       onTogglePreviewWind: togglePreviewWind,
+      onSetQuality: setQualityTier,
       onToggleSuper: toggleSuper,
       onUseItem: useItemById,
       onBuyItem: buyItemById,
@@ -592,9 +599,10 @@ export const Game = (() => {
       onRestartTour: restartTour,
     });
 
-    // 启动时读取设置并应用到音效、振动与镜头震动
-    settings = loadSettings();
+    // 把设置应用到音效、振动与镜头震动
     applySettings(settings);
+    // 画质档位：暂停面板里的控件跟着设置走
+    UIManager.setQualityTier(settings.quality);
     // 预览是否计入风：默认开
     UIManager.setPreviewWind(settings.previewWind);
     BallPhysics.setPreviewWind(settings.previewWind);
@@ -646,6 +654,17 @@ export const Game = (() => {
   function onResize(): void {
     InputController.cancelAll(); // 坐标基准变了，先结束进行中的手势
     SceneManager.resize();
+  }
+
+  /**
+   * 切换画质档位：存进设置并立即生效。
+   * 画质本身（Quality）不写设置，写存档的是这里。
+   */
+  function setQualityTier(tier: QualityTier): void {
+    settings.quality = tier;
+    saveSettings(settings);
+    Quality.setTier(tier);
+    UIManager.setQualityTier(tier);
   }
 
   function onStateChange(next: GameStateName): void {
@@ -818,10 +837,29 @@ export const Game = (() => {
     Animals.setPlaying(!inMenu);
     // 点缀物（草丛、花、灌木）同理：菜单画面必须逐像素不变
     Decor.setPlaying(!inMenu);
+    // 地标与环境粒子同理：菜单状态既不显示也不更新
+    Landmarks.setPlaying(!inMenu);
+    Particles.setPlaying(!inMenu);
+    // 实时阴影：只有「高」档开，且只在对局中开（菜单状态永远关）
+    const shadows = Quality.shadows && !inMenu;
+    if (shadows !== shadowsOn) {
+      shadowsOn = shadows;
+      SceneManager.setShadows(shadows);
+      // 实时阴影开着时，假树影让位（两者重叠会发黑）
+      CourseBuilder.setTreeShadowsVisible(!shadows);
+    }
     Wind.update(
       simDt,
       SceneManager.camera,
       SceneManager.renderer.domElement.height,
+      CameraController.lookX,
+      CameraController.lookY,
+      CameraController.lookZ,
+    );
+    // 环境粒子：盒子跟着注视点移动，数量按画质预算
+    Particles.update(
+      simDt,
+      time,
       CameraController.lookX,
       CameraController.lookY,
       CameraController.lookZ,
@@ -1264,7 +1302,7 @@ export const Game = (() => {
     Wind.clear();
 
     if (courseReady) course.dispose();
-    course = CourseBuilder.build(HOLES[index], index);
+    course = CourseBuilder.build(HOLES[index], index, HOLES[index].packId);
     courseReady = true;
     // 风粒子跟随本洞的真实风矢量
     Wind.set(course.wind.x, course.wind.z);
@@ -2446,6 +2484,14 @@ export const Game = (() => {
       /** 点缀物的调试钩子（仅供自动化测试） */
       decor: {
         visible: () => Decor.visible,
+      },
+      /** 地标与环境粒子的调试钩子（仅供自动化测试） */
+      landmarks: {
+        visible: () => Landmarks.visible,
+      },
+      particles: {
+        visible: () => Particles.visible,
+        count: () => Particles.count,
       },
       /** 小动物的调试钩子（仅供自动化测试） */
       animals: {
