@@ -182,6 +182,26 @@
   3. 首次进入时金币为 0 不显示成异常状态（不闪烁、不报错）。SMOKE
 - 依赖：D1 提供商店入口。
 
+#### G5 自动降档与起始档位 — P0
+
+- 现状（2026-12-07 实测）：
+  - 本地实测（RTX 4080、1280×720、dpr 2）：菜单 16.4 ms、对局 16.6 ms、击球飞行 16.5 ms，全程 60 fps；draw calls 39–55、三角形约 10 万。瓶颈不在 draw call 与 JS 分配，而在填充率：泛光后处理 + 像素比 ×2.00（dpr=2 的屏幕实际渲染 2560×1440）。
+  - 无头软件渲染下同场景：高档 89.0 ms、低档 20.5 ms，差 4.3 倍。
+  - 数值实验（`scratch/auto-quality-probe.ts`，用项目自己的 `createAutoQuality`）：固定 30 / 70 / 120 / 200 ms 输入下首次降档在第 90 帧（2.7 / 6.3 / 10.8 / 18 s），随后回退到最高档并 `locked = true`；固定 260 / 300 ms 输入下**一次都不降档**；降档有效（每档快 22%）时从泛光降到最低档要 45.1 s；降档无效（恒定帧时间）时 6.3 s 降一档、23.1 s 回退并永久锁定。
+  - 机制：`ignoreMs: 250` 丢弃超长帧（越卡越不降）、`slowRun: 90`、`cooldownFrames: 240`、`minGain: 0.92` 降档无效即回退并锁死；起始档位 `initialLevel()` 只看内存与核数，不看 GPU。
+  - 线上版本（`0f5f54a`）用的是同一套 `perf-core.ts`，线上卡也是这个原因。
+- 需求：起始档位加 GPU 能力探测；慢帧判定不再丢样本；降档响应加快；「降了没用就回退锁死」改为继续降档；菜单用低一档渲染。
+- 验收：
+  1. 数值实验固化为单测：固定 70 ms 输入下最终档位 ≤ 2（不再是 0）；固定 300 ms 输入下至少降一档（不再是 0 步）；降档有效场景从泛光到最低档 ≤ 15 s。UNIT
+  2. 降档无效（恒定帧时间）不再回退并锁定在最高档，而是降到最低档后停止。UNIT
+  3. 起始档位：软件渲染（SwiftShader / llvmpipe）起始档位 ≥ 2；独显仍可从 0 起步。UNIT
+  4. 中低端真机自动档 30 s 内收敛到 30 fps 以上。DEVICE
+  5. 菜单帧时间 ≤ 对局帧时间。PERF
+  6. 现有 `perf-core` 单测全部通过，断言不放宽。UNIT
+  7. 菜单渲染基线不变或更好。RENDER
+  8. 地址栏覆盖（`?auto=0&post=off&scale=0.75`）行为不变。SMOKE
+- 涉及：`apps/game/src/perf-core.ts`、`apps/game/src/quality.ts`、`apps/game/src/perf.ts`、新增单测
+
 ### B 技巧提示与操作教学（P1，迭代 I1）
 
 #### B1 新手分步引导 — P1
@@ -488,6 +508,7 @@
 - [ ] G2 风数据重配 + 风标语义 + 相机 yaw + 有风/无风落点对照
 - [ ] G3 巡回最佳与章节最佳持久化；去掉「旧版巡回最佳」空值行
 - [ ] G4 金币口径说明与单测
+- [ ] G5 自动降档与起始档位：起始档位加 GPU 探测、慢帧不丢样本、`slowRun` 降到 30–45、冷却降到 60–90、`minGain` 回退改为继续降档、菜单低一档；数值实验固化为单测
 
 ### 5.3 I1 待办
 
@@ -520,7 +541,8 @@
 | Q8 | 标题写「移动端」但桌面是宽屏布局 | 未修 | 定位不清 | 开始页副标题 `tourCountText() + ' · 触控挥杆 · 真实弹道'` |
 | Q9 | 真机竖屏触控手感未验证 | 未验证 | 移动端体验 | 现有验证仅桌面 headless |
 | Q10 | 线上仍是 `0f5f54a` 的构建，P1-C 未部署 | 待部署 | 线上没有地标、画质档位与环境粒子 | node_id 470064298791248 |
-| Q11 | 仓库外两个只能由用户自行删除的目录 | 待用户处理 | 无功能影响 | `C:\Users\zm\AppData\Local\Temp\sg-m16-probe`；`C:\Users\zm\.minimax\sessions\mvs_8641f1f266134dc3bd7ff1ff1059f2dde21\workspace\scratch\p1b1-geometry.ts` |
+| Q11 | 两个需要用户自行删除的目录 | 待用户处理 | 无功能影响 | `C:\Users\zm\AppData\Local\Temp\sg-m16-probe`（仓库外）；`C:\Users\zm\.minimax\sessions\mvs_8641f1f266134dc3bd7ff1059f2dde21\workspace\scratch\p1b1-geometry.ts`（工作区内、gitignored） |
+| Q12 | 弱设备上自动降档会锁死最高档或永不降档 | 已实测，未修 | 手机与 PC 都卡；弱设备本可 49 fps 却被钉在 14 fps | 见 G5；实验脚本 `scratch/auto-quality-probe.ts`；机制在 `apps/game/src/perf-core.ts` |
 
 ## 7. 本轮不做
 
